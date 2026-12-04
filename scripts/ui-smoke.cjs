@@ -331,7 +331,7 @@ async function run() {
     await page.locator('nav#nav [data-nav="security"]').click();
     await page.getByRole("heading", { name: "Security", level: 1 }).waitFor();
     const sessionRules = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Sessions", exact: true }) });
-    const idle = sessionRules.getByLabel("Sign out when idle for");
+    const idle = sessionRules.getByLabel("Sign out when idle for", { exact: true });
     await idle.selectOption("120");
     await sessionRules.getByRole("button", { name: "Save" }).click();
     await sessionRules.getByText("Saved.").waitFor();
