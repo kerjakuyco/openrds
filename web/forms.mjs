@@ -28,7 +28,7 @@ const frequencyLabel = (n) => !n || n === 24 ? "Once a day" : n === 1 ? "Every h
 // How often automated backups run, and what that keeps on disk.
 function frequencyField(value, retention) {
   const control = select(INTERVALS.map(n => [n, frequencyLabel(n)]), value || 24);
-  const wrap = field("Frequency", control, { hint: " ", explain: "More frequent backups lose less data, and each is a full copy, so they use more disk." });
+  const wrap = field("Frequency", control, { hint: " ", explain: "More often loses less data but uses more disk." });
   const hint = wrap.querySelector(".hint");
   wrap.update = () => {
     const days = Number(retention.value), hours = Number(control.value);
@@ -240,8 +240,8 @@ function databaseForm({ mode, eng, initial, source }) {
   }
   fillVersions();
   const versionField = () => field("Engine version", versionSelect, { hint: mode === "restore"
-    ? source.format === "physical" ? "A base backup restores into its own version. Upgrade the new database afterwards if you need a newer one." : "The same version or newer. Backups can’t move to an older version."
-    : "Stable is the safe choice. Upgrade it in place later from Configuration." });
+    ? source.format === "physical" ? "A base backup restores into its own version. Upgrade it afterwards." : "Same version or newer."
+    : "Stable is the safe choice. You can upgrade later." });
 
   // 1. Engine and template (create only)
   let engineCards = null, templateCards = null;
@@ -255,7 +255,7 @@ function databaseForm({ mode, eng, initial, source }) {
     sections.push(section(++n, "Engine", null, keyValues([["Engine", eng.title], ["Source snapshot", `${source.name} · ${source.version ? `${eng.title} ${source.version} · ` : ""}${new Date(source.createdAt).toLocaleString()}`]]), versionField()));
   } else {
     sections.push(section(++n, "Engine", null, keyValues([["Engine", `${eng.title} ${initial.version}`], ["DB identifier", initial.name]]),
-      h("p", { class: "muted" }, "To upgrade, take a snapshot and restore it into a new database on a newer version.")));
+      h("p", { class: "muted" }, "To upgrade, use Upgrade on the Configuration tab.")));
   }
 
   // Settings
@@ -264,7 +264,7 @@ function databaseForm({ mode, eng, initial, source }) {
     name.addEventListener("input", () => { v.name = name.value.trim(); fields.name.setError(""); changed(); });
     fields.name = field("DB instance identifier", name, { hint: "Lowercase letters, digits and hyphens." });
     sections.push(section(++n, "Settings", null, fields.name,
-      alertBox(h("span", null, "We create the credentials: user ", h("code", null, eng.user), ", database ", h("code", null, eng.database), "."), "info")));
+      alertBox(h("span", null, "OpenRDS creates user ", h("code", null, eng.user), " and database ", h("code", null, eng.database), "."), "info")));
   }
 
   // Instance configuration

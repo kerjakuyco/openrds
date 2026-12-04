@@ -87,14 +87,15 @@ function monitoringTab(d) {
   const el = h("div", null, h("div", { class: "filter-row" }, h("div", { class: "segmented", role: "group", "aria-label": "Time range" }, buttons), note),
     notice, h("div", { class: "chart-grid" }, charts.map(c => c.el)));
   let busy = false;
-  async function load() {
+  // background: the timer's refresh, which doesn't keep an idle session going.
+  async function load(background = false) {
     if (busy) return;
     busy = true;
     charts.forEach(c => c.setLoading(true));
     try {
-      const v = await api(`instances/${d.name}/history?range=${chartRange}`);
+      const v = await api(`instances/${d.name}/history?range=${chartRange}`, { background });
       if (!v.available) {
-        const u = isLive(d) ? await api(`instances/${d.name}/metrics`).catch(() => null) : null;
+        const u = isLive(d) ? await api(`instances/${d.name}/metrics`, { background }).catch(() => null) : null;
         notice.replaceChildren(alertBox(`${v.message} Live readings are shown instead.`, "warn"),
           u ? panel("Live readings", {}, keyValues([["CPU", u.CPUPerc], ["Memory", u.MemUsage], ["Network in / out", u.NetIO], ["Disk read / write", u.BlockIO]], "cols-4")) : null);
       } else notice.replaceChildren();
@@ -107,16 +108,16 @@ function monitoringTab(d) {
     } finally { busy = false; }
   }
   load();
-  const timer = setInterval(() => { if (!document.hidden) load(); }, 30000);
+  const timer = setInterval(() => { if (!document.hidden) load(true); }, 30000);
   return { el, destroy() { clearInterval(timer); charts.forEach(c => c.destroy()); } };
 }
 
 function logsTab(d) {
-  const output = h("pre", { class: "logs", tabindex: "0", "aria-label": "Container log" }, "Reading the log…");
+  const output = h("pre", { class: "logs", tabindex: "0", "aria-label": "Container log" }, "Loading the log…");
   let first = true, timer = 0;
-  async function load() {
+  async function load(background = false) {
     try {
-      const v = await api(`instances/${d.name}/logs`);
+      const v = await api(`instances/${d.name}/logs`, { background });
       const atEnd = output.scrollTop + output.clientHeight >= output.scrollHeight - 8;
       output.textContent = v.text || "No log lines yet.";
       if (first || atEnd) output.scrollTop = output.scrollHeight;
@@ -124,10 +125,10 @@ function logsTab(d) {
     } catch (err) { output.textContent = err.message; }
   }
   const follow = h("input", { type: "checkbox", class: "switch", role: "switch", id: nextId("follow") });
-  follow.addEventListener("change", () => { clearInterval(timer); if (follow.checked) { load(); timer = setInterval(() => { if (!document.hidden) load(); }, 10000); } });
-  const events = h("div", { class: "flush" }, empty("bell", "Reading events…", ""));
+  follow.addEventListener("change", () => { clearInterval(timer); if (follow.checked) { load(); timer = setInterval(() => { if (!document.hidden) load(true); }, 10000); } });
+  const events = h("div", { class: "flush" }, empty("bell", "Loading events…", ""));
   const refreshEvents = databaseEvents(d.name, (list, err) => {
-    events.replaceChildren(err ? empty("error", "Could not read events", err.message) : list.length ? dataTable({ caption: "Events", rows: list, columns: [
+    events.replaceChildren(err ? empty("error", "Could not load events", err.message) : list.length ? dataTable({ caption: "Events", rows: list, columns: [
       { key: "at", label: "Time", value: e => h("span", { title: when(e.at) }, ago(e.at)) },
       { key: "action", label: "Operation", value: e => e.action },
       { key: "result", label: "Outcome", value: e => resultChip(e.result) },
@@ -137,7 +138,7 @@ function logsTab(d) {
   load();
   const el = h("div", { class: "stack-gap" },
     panel("Database log", { description: "Last 120 lines. Passwords hidden.",
-      actions: [h("label", { class: "check inline", for: follow.id }, follow, "Follow"), btn([icon("refresh"), "Refresh"], load, "small")] }, output),
+      actions: [h("label", { class: "check inline", for: follow.id }, follow, "Follow"), btn([icon("refresh"), "Refresh"], () => load(), "small")] }, output),
     panel("Recent events", { actions: [h("a", { class: "btn small", href: "#/events" }, "All events")] }, events));
   return { el, update: (_, changed) => refreshEvents(changed), destroy: () => clearInterval(timer) };
 }
@@ -145,17 +146,17 @@ function logsTab(d) {
 // The latest events of one database, read again when new events arrive.
 function databaseEvents(name, show) {
   let seq = 0;
-  async function load() {
+  async function load(background = false) {
     const mine = ++seq;
     try {
-      const page = await api(`activity?${query({ name, limit: 25 })}`);
+      const page = await api(`activity?${query({ name, limit: 25 })}`, { background });
       if (mine === seq) show(page.items, null);
     } catch (err) {
       if (mine === seq) show(null, err);
     }
   }
   load();
-  return (changed) => { if (changed?.has("activity")) load(); };
+  return (changed) => { if (changed?.has("activity")) load(true); };
 }
 
 export const resultChip = (r) => h("span", { class: `status ${r === "completed" ? "good" : r === "failed" ? "critical" : "info"}` },
@@ -219,7 +220,7 @@ function backupsTab(d) {
       } }) : empty("camera", "No backups of this database yet", isRunning(cur) ? "Take a snapshot or turn on backups." : "Start the database to take a snapshot."));
       pages.replaceChildren(serverPager(page, 20, (offset) => { ui.offset = offset; load(); }, "Backup pages"));
     } catch (err) {
-      if (mine === seq) list.replaceChildren(empty("error", "Could not read backups", err.message));
+      if (mine === seq) list.replaceChildren(empty("error", "Could not load backups", err.message));
     }
   }
   function render(next, changed) {
@@ -315,7 +316,7 @@ function backupsCard(d) {
 }
 
 function eventsCard(name) {
-  const list = h("ul", { class: "activity" }, h("li", { class: "none" }, h("span"), h("small", null, "Reading events…")));
+  const list = h("ul", { class: "activity" }, h("li", { class: "none" }, h("span"), h("small", null, "Loading events…")));
   // One line per action: its outcome, or "started" while it still runs.
   const refresh = databaseEvents(name, (mine, err) => {
     if (err) { list.replaceChildren(h("li", { class: "none" }, h("span"), h("small", null, err.message))); return; }
@@ -360,17 +361,17 @@ function overviewTab(d) {
   }
   draw([], d.live);
   let timer = 0;
-  async function load() {
+  async function load(background = false) {
     if (!isLive(d)) { note.textContent = "Start the database to see live readings."; return; }
     try {
-      const v = await api(`instances/${d.name}/history?range=1h`);
+      const v = await api(`instances/${d.name}/history?range=1h`, { background });
       const pts = v.available ? v.points || [] : [];
       draw(pts, pts.at(-1) || d.live);
       note.textContent = v.available ? `Last hour · every ${v.interval}s · updated ${clock(Date.now())}` : v.message;
     } catch (err) { note.textContent = err.message; }
   }
   load();
-  timer = setInterval(() => { if (!document.hidden) load(); }, 30000);
+  timer = setInterval(() => { if (!document.hidden) load(true); }, 30000);
   const events = eventsCard(d.name);
   const el = h("div", { class: "overview" },
     h("section", { class: "health-wrap" }, tiles, note),
@@ -425,11 +426,11 @@ function factsStrip(d) {
 function banners(d) {
   const out = [];
   if (d.move) out.push(moveProgress(d));
-  else if (d.busy) out.push(alertBox("An operation is running. Please wait.", "info"));
+  else if (d.busy) out.push(alertBox("An operation is running.", "info"));
   if (d.pendingRestore && !d.busy) out.push(alertBox("The restore didn’t finish, so data is incomplete. Check the logs, then restore again.", "error"));
   if (d.status === "unhealthy" && !d.busy) out.push(alertBox("Health check failing. Check the logs.", "error"));
   if (d.status === "not provisioned" && !d.busy) out.push(alertBox("The container is missing. Use Actions → Start to retry, or delete it.", "warn"));
-  if (d.status === "unreachable") out.push(alertBox(`OpenRDS can’t reach ${serverLabel(d)} over SSH, so it can’t manage, back up or monitor ${d.name} right now. The database may still be running. Servers shows why.`, "warn"));
+  if (d.status === "unreachable") out.push(alertBox(`Can’t reach ${serverLabel(d)} over SSH. ${d.name} may still run, but it can’t be managed or backed up. See Servers.`, "warn"));
   const rs = d.replication;
   if (d.replicaOf && !d.busy && !d.pendingRestore && (rs?.state === "broken" || rs?.state === "connecting")) {
     out.push(alertBox(`${rs.state === "broken" ? "Not replicating" : "Not receiving changes"} from ${d.replicaOf}.${rs.detail ? ` ${rs.detail}` : ""}`, rs.state === "broken" ? "error" : "warn"));

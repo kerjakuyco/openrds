@@ -1,7 +1,7 @@
 // Settings → Audit log: every sign-in, change and password reveal, with who
 // did it and from where. The server keeps it for the retention period; the
 // newest 20,000 entries show here and an export has them all. Admins only.
-import { h, icon, api, btn, dataTable, empty, when, ago, query, serverPager, menu, modal, keyValues, alertBox, ensureConfirmed, toast, plural, ROLES } from "./lib.mjs";
+import { h, icon, api, btn, dataTable, empty, panel, when, ago, query, serverPager, menu, modal, keyValues, alertBox, ensureConfirmed, toast, plural, ROLES } from "./lib.mjs";
 import { can, subscribe } from "./store.mjs";
 
 const PAGE = 50;
@@ -46,8 +46,8 @@ async function verify() {
   modal({
     title: c.ok ? "The log is intact" : "The log was changed", kicker: "Audit log", confirm: "Done", cancel: "",
     body: [
-      c.ok ? alertBox("Each entry follows the one before it: none was edited, removed or slipped in since it was written.", "success")
-        : alertBox(c.problem, "error", h("p", null, "Compare the file with an earlier export, and find out who could write to the data directory.")),
+      c.ok ? alertBox("No entry was changed or removed.", "success")
+        : alertBox(c.problem, "error", h("p", null, "Compare it with an earlier export. Check who can access the server.")),
       keyValues([["Entries", c.entries.toLocaleString()], ["Months", c.files.toLocaleString()],
         ["Oldest", c.from ? when(c.from) : "—"], ["Newest", c.to ? when(c.to) : "—"]], "cols-2"),
     ],
@@ -55,14 +55,16 @@ async function verify() {
 }
 
 export function auditView() {
-  const title = "Audit log";
+  const title = "Audit log", meta = { title, nav: "audit", crumbs: [[title]] };
+  const subtitle = h("p", { class: "muted" }, "Who did what, and from where.");
   if (!can("admin")) {
-    return { el: empty("list", "Administrators only", "Ask an admin to read the audit log."), title, nav: "audit", crumbs: [["Settings"], [title]] };
+    return { ...meta, el: h("div", { class: "stack-gap" }, h("div", { class: "page-head" }, h("div", null, h("h1", null, title), subtitle)),
+      panel(title, {}, empty("key", "Admins only", "Ask an admin for the audit log."))) };
   }
   const actorSel = h("select", { "aria-label": "Filter by person" });
   const resultSel = h("select", { "aria-label": "Filter by outcome" }, options(RESULTS, ui.result));
   const periodSel = h("select", { "aria-label": "Filter by time" }, options(PERIODS, ui.days));
-  const search = h("input", { type: "search", id: "search", value: ui.q, placeholder: "Filter by action, target, address or detail", "aria-label": "Filter the audit log", autocomplete: "off" });
+  const search = h("input", { type: "search", id: "search", value: ui.q, placeholder: "Filter by action, target or address", "aria-label": "Filter the audit log", autocomplete: "off" });
   let typing = 0;
   actorSel.addEventListener("change", () => { ui.actor = actorSel.value; refilter(); });
   resultSel.addEventListener("change", () => { ui.result = resultSel.value; refilter(); });
@@ -71,7 +73,6 @@ export function auditView() {
     clearTimeout(typing);
     typing = setTimeout(() => { ui.q = search.value.trim(); refilter(); }, 250);
   });
-  const subtitle = h("p", { class: "muted" }, "Every sign-in, change and password reveal, with who and from where.");
   const count = h("span", { class: "counter" });
   const list = h("div", { id: "audit-list" });
   const pages = h("div");
@@ -113,10 +114,10 @@ export function auditView() {
   }
 
   function render() {
-    if (!page) { list.replaceChildren(failed ? empty("error", "Could not read the audit log", failed) : empty("list", "Reading the audit log…", "")); pages.replaceChildren(); return; }
+    if (!page) { list.replaceChildren(failed ? empty("error", "Could not load the audit log", failed) : empty("list", "Loading…", "")); pages.replaceChildren(); return; }
     const actors = ui.actor && !page.actors.includes(ui.actor) ? [...page.actors, ui.actor].sort() : page.actors;
     actorSel.replaceChildren(h("option", { value: "" }, "Everyone"), ...actors.map(a => h("option", { value: a, selected: a === ui.actor }, a)));
-    subtitle.textContent = `Every sign-in, change and password reveal, with who and from where. Kept for ${keptFor(page.retentionDays)}.`;
+    subtitle.textContent = `Who did what, and from where. Kept for ${keptFor(page.retentionDays)}.`;
     const filtered = ui.actor || ui.result || ui.q || ui.days;
     count.textContent = filtered ? `${page.total.toLocaleString()} of ${page.count.toLocaleString()}` : page.count.toLocaleString();
     list.replaceChildren(page.items.length ? dataTable({ caption: "Audit log", rows: page.items, sorted: true, columns: [
@@ -139,5 +140,5 @@ export function auditView() {
   load();
   // New entries show up while the first page is open.
   const stop = subscribe(() => { if (ui.offset === 0) load(true); });
-  return { el, title, nav: "audit", crumbs: [["Settings"], [title]], destroy: () => { stop(); clearTimeout(typing); } };
+  return { ...meta, el, destroy: () => { stop(); clearTimeout(typing); } };
 }

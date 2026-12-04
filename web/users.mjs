@@ -97,7 +97,7 @@ function rowActions(u) {
       u.status !== "invited" ? { label: "Reset password", icon: "key", run: () => resetLink(u) } : null,
       u.status === "active" ? { label: "Sign out everywhere", icon: "exit", run: () => modal({
         title: `Sign ${u.name} out everywhere?`, kicker: "Users", confirm: "Sign out",
-        body: h("p", { class: "muted" }, "Every browser they use has to sign in again. The password stays the same."),
+        body: h("p", { class: "muted" }, "They must sign in again everywhere. Their password stays."),
         run: async () => { await api(`users/${u.id}/signout`, { method: "POST" }); toast(`${u.name} was signed out everywhere.`, "success"); },
       }) } : null,
       { label: disabled ? "Enable" : "Disable", icon: disabled ? "play" : "stop", run: () => modal({
@@ -129,7 +129,7 @@ export function usersView() {
   const el = h("div", { class: "stack-gap" },
     h("div", { class: "page-head" }, h("div", null, h("h1", null, "Users"), h("p", { class: "muted" }, "Who can sign in to OpenRDS.")),
       h("div", { class: "page-actions" }, h("button", { type: "button", class: "btn primary", onclick: invite }, icon("plus"), "Invite user"))),
-    state.me?.token ? alertBox("You’re using the API key, which is for scripts. Sign in with an account instead.", "info") : null,
+    state.me?.token ? alertBox("The API key is for scripts. Sign in with an account.", "info") : null,
     h("section", { class: "panel" },
       h("header", { class: "panel-head users-head" }, filters, search),
       list));

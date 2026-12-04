@@ -201,11 +201,11 @@ function pitrSwitch(d, why) {
       title: on ? "Turn on point-in-time recovery?" : "Turn off point-in-time recovery?", kicker: d.name, confirm: on ? "Turn on" : "Turn off", tone: on ? "primary" : "danger",
       body: [h("p", { class: "muted" }, mysql
         ? on
-          ? `OpenRDS copies MySQL’s binary logs at least once a minute, and automated backups record their position in them. You can then restore to any second of the last ${days}. No restart is needed: the first base backup starts right away.`
-          : "Binary logs stop being copied. Existing base backups and logs stay until the retention period ends."
+          ? `Restore to any second of the last ${days}. OpenRDS copies the binary logs every minute. No restart needed.`
+          : "Binary logs stop being copied. Existing backups stay until they expire."
         : on
-          ? `PostgreSQL archives its WAL at least once a minute, and automated backups become physical base backups. You can then restore to any second of the last ${days}. The first base backup is taken right after the restart.`
-          : "WAL stops being archived. Existing base backups and WAL stay until the retention period ends."), apply.el],
+          ? `Restore to any second of the last ${days}. PostgreSQL archives WAL every minute. Starts after a restart.`
+          : "WAL stops being archived. Existing backups stay until they expire."), apply.el],
       run: async () => { await submit(d, { pitr: on, applyImmediately: apply.now() }, "point-in-time recovery setting"); saved = true; },
     });
     dlg.addEventListener("close", () => { if (!saved) input.checked = !on; });
@@ -228,10 +228,10 @@ export function restoreToTime(d) {
   modal({
     title: "Restore to point in time", kicker: d.name, confirm: "Restore", wide: true,
     body: [
-      h("p", { class: "muted" }, `A new database is created as ${d.name} was at that second. ${d.name} keeps running unchanged.`),
+      h("p", { class: "muted" }, `Creates a new database as ${d.name} was at that second. ${d.name} keeps running.`),
       field("Restore to (UTC)", at, { hint: `Any second from ${utc(w.earliest)} to ${utc(w.latest)}.` }),
       h("div", { class: "form-grid" }, field("New DB identifier", name), field("Host port", port)),
-      h("p", { class: "muted" }, `It gets the source’s size, storage, parameters and TLS setting, and its own owner password. Database users from the source ${d.engine === "mysql" ? "aren’t copied" : "are turned off"}; create them again.`),
+      h("p", { class: "muted" }, `Same size, parameters and TLS as the source, with a new owner password. Database users ${d.engine === "mysql" ? "aren’t copied" : "are turned off"}.`),
     ],
     run: async () => {
       if (!at.value) throw new Error("Choose the time to restore to.");
@@ -280,9 +280,9 @@ export function upgradeEngine(d) {
     body: [
       field("New version", version, { hint: `From ${d.engineLabel}. Versions only go up.` }),
       h("ul", { class: "plain-list" },
-        h("li", null, h("strong", null, "Downtime. "), "Clients are disconnected while OpenRDS copies the data, about as long as a snapshot and a restore of this database."),
-        h("li", null, h("strong", null, "Same endpoint. "), "The port, network name, passwords, users, pooler and settings stay as they are."),
-        h("li", null, h("strong", null, "Safe to try. "), "A snapshot is taken first and kept. If anything fails, the current version comes back with all its data.")),
+        h("li", null, h("strong", null, "Downtime. "), "Clients disconnect while the data is copied, about as long as a snapshot and restore."),
+        h("li", null, h("strong", null, "Same endpoint. "), "Port, passwords, users and settings stay."),
+        h("li", null, h("strong", null, "Safe to try. "), "A snapshot is taken first. If anything fails, the current version comes back.")),
       d.applied ? alertBox("Pending changes apply during the upgrade.", "info") : null,
     ],
     run: async () => {

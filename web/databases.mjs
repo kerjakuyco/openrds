@@ -96,11 +96,15 @@ function arrange(list) {
 
 const history = new Map(); // name -> { at, points }
 
+// While the list follows the refresh, readings load in the background, so an
+// open preview doesn't keep an idle session going.
+let following = false;
+
 async function loadHistory(name) {
   const cached = history.get(name);
   if (cached && Date.now() - cached.at < 25000) return cached.points;
   try {
-    const v = await api(`instances/${name}/history?range=1h`);
+    const v = await api(`instances/${name}/history?range=1h`, { background: following });
     const points = v.available ? v.points || [] : [];
     history.set(name, { at: Date.now(), points });
     return points;
@@ -264,8 +268,8 @@ export function databasesView() {
   function render() {
     const all = state.instances;
     if (!all) {
-      summary.textContent = "Reading the inventory…";
-      list.replaceChildren(empty("host", "Reading the inventory…", "Status comes from Docker."));
+      summary.textContent = "Loading…";
+      list.replaceChildren(empty("db", "Loading databases…", ""));
       side.replaceChildren();
       return;
     }
@@ -310,6 +314,10 @@ export function databasesView() {
   const onWidth = () => { if (!wide.matches && ui.selected) { ui.selected = ""; render(); } };
   wide.addEventListener("change", onWidth);
   render();
-  const stop = subscribe(changed => { if (changed.has("instances") || changed.has("host") || changed.has("engines") || changed.has("servers")) render(); });
+  const stop = subscribe(changed => {
+    if (!changed.has("instances") && !changed.has("host") && !changed.has("engines") && !changed.has("servers")) return;
+    following = true;
+    try { render(); } finally { following = false; }
+  });
   return { el, title: "Databases", nav: "databases", crumbs: [["Databases"]], destroy() { stop(); document.removeEventListener("keydown", onKey); wide.removeEventListener("change", onWidth); } };
 }

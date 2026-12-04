@@ -114,7 +114,7 @@ function setupPanel() {
       await sync();
     } catch (err) { setAlert(note, err.message, "error"); b.disabled = false; }
   }, "primary");
-  return panel("Connect storage", { description: "Every backup gets a copy in your bucket. If this server is lost, a new one can bring them back." },
+  return panel("Connect storage", { description: "Every backup is copied to your bucket. A new server can restore from it." },
     form.el, note, h("div", { class: "row" }, testButton(form, note), save));
 }
 

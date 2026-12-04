@@ -19,7 +19,7 @@ export const ENGINE_TERMS = {
 
 export function insightsTab(d) {
   if (!can("operator")) {
-    return { el: panel("Performance insights", {}, empty("key", "This needs the Operator role", "Statement text can include data, so viewers see the charts on Monitoring instead.")) };
+    return { el: panel("Performance insights", {}, empty("key", "This needs the Operator role", "Statements can contain data. Viewers can use Monitoring.")) };
   }
   if (!isRunning(d)) {
     return { el: panel("Performance insights", {}, empty("stopped", "The database isn’t running", "Start it to see what it runs.")) };
@@ -35,7 +35,7 @@ export function insightsTab(d) {
   function confirmReset() {
     modal({
       title: valkey ? "Clear the slow log?" : "Reset statement statistics?", kicker: d.name, confirm: valkey ? "Clear" : "Reset",
-      body: h("p", { class: "muted" }, valkey ? "Entries start again from now." : "Counts and times start again from now, for example to see the effect of a new index."),
+      body: h("p", { class: "muted" }, valkey ? "Entries start again from now." : "Counts and times start again from now."),
       run: async () => {
         await api(`instances/${d.name}/insights/reset`, { method: "POST" });
         toast(valkey ? "Slow log cleared." : "Statistics reset.", "success");
@@ -47,7 +47,7 @@ export function insightsTab(d) {
   function confirmCancel(s) {
     modal({
       title: "Cancel this statement?", kicker: `Session ${s.id}`, confirm: "Cancel statement", tone: "danger", cancel: "Keep running",
-      body: [h("p", { class: "muted" }, "The statement stops with an error and its transaction rolls back. The session stays connected."), statementCell(s.query)],
+      body: [h("p", { class: "muted" }, "It stops and its transaction rolls back. The session stays connected."), statementCell(s.query)],
       run: async () => {
         await api(`instances/${d.name}/sessions/${s.id}/cancel`, { method: "POST" });
         toast(`Statement in session ${s.id} cancelled.`, "success");
@@ -66,7 +66,7 @@ export function insightsTab(d) {
         { key: "seconds", label: "For", cls: "num", value: s => h("span", { class: s.seconds >= 60 ? "status warn" : "" }, duration(s.seconds)) },
         { key: "query", label: "Statement", cls: "wrap", value: s => statementCell(s.query) },
         { key: "cancel", label: h("span", { class: "sr-only" }, "Cancel"), cls: "actions", value: s => btn("Cancel", () => confirmCancel(s), "small") },
-      ] }) : empty("ok", "Nothing running", "No statements are running right now."));
+      ] }) : empty("ok", "Nothing running", ""));
     }
     if (valkey) {
       statements.replaceChildren(v.slow?.length ? dataTable({ caption: "Slow log", rows: v.slow, columns: [
@@ -90,10 +90,11 @@ export function insightsTab(d) {
   }
 
   let busy = false;
-  async function load() {
+  // background: the timer's refresh, which doesn't keep an idle session going.
+  async function load(background = false) {
     if (busy) return;
     busy = true;
-    try { render(await api(`instances/${d.name}/insights`)); }
+    try { render(await api(`instances/${d.name}/insights`, { background })); }
     catch (err) { notice.replaceChildren(alertBox(err.message, "error")); notice.hidden = false; }
     finally { busy = false; }
   }
@@ -101,12 +102,12 @@ export function insightsTab(d) {
   const el = h("div", { class: "stack-gap" },
     h("div", { class: "filter-row" }, note, h("div", { class: "row" }, refresh)),
     notice,
-    valkey ? null : panel("Running now", { description: "Statements in progress, longest first. Cancel stops a statement and keeps its session." }, running),
+    valkey ? null : panel("Running now", { description: "Statements in progress, longest first." }, running),
     panel(valkey ? "Slow log" : "Top statements", {
-      description: valkey ? "The slowest recent commands, newest first." : "Where the database spends its time, since the statistics were last reset. Values are replaced by placeholders.",
+      description: valkey ? "The slowest recent commands, newest first." : "By total time since the last reset. Values show as placeholders.",
       actions: [reset],
     }, statements));
   load();
-  const timer = setInterval(() => { if (!document.hidden) load(); }, 10000);
+  const timer = setInterval(() => { if (!document.hidden) load(true); }, 10000);
   return { el, destroy() { clearInterval(timer); } };
 }

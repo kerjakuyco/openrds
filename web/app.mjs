@@ -169,7 +169,7 @@ onConfirm(() => new Promise((resolve, reject) => {
   let confirmed = false;
   const dlg = modal({
     title: "Confirm it’s you", kicker: "Security", confirm: "Continue",
-    body: [h("p", { class: "muted" }, key ? "Enter the API key to continue." : "Enter your password to continue. You won’t be asked again for 15 minutes."), secret],
+    body: [h("p", { class: "muted" }, key ? "Enter the API key to continue." : "Enter your password to continue."), secret],
     run: async () => {
       await api("session/confirm", { method: "POST", body: { password: secret.input.value }, retry: false });
       confirmed = true;

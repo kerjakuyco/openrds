@@ -15,7 +15,7 @@ const CATEGORIES = [
   { value: "health", title: "Database health", short: "Health", symbol: "pulse", detail: "Unhealthy, crashed, out of memory or stopped, and healthy again." },
   { value: "failures", title: "Failed operations", short: "Failures", symbol: "error", detail: "Backups, restores, copies to storage and changes that failed." },
   { value: "disk", title: "Disk space", short: "Disk", symbol: "disk", detail: "Free space for backups runs low, and recovers." },
-  { value: "security", title: "Security", short: "Security", symbol: "shield", detail: "Sign-ins locked, a new admin, security settings changed, and refused addresses." },
+  { value: "security", title: "Security", short: "Security", symbol: "shield", detail: "Locked sign-ins, new admins, settings changes and blocked addresses." },
 ];
 const URL_HINTS = {
   slack: "In Slack, add the Incoming Webhooks app to a channel and copy its URL.",
@@ -140,7 +140,7 @@ function lastMessage(ch) {
 export function notificationsView() {
   const body = h("div", { class: "stack-gap" }, panel("Notifications", {}, empty("bell", "Loading…", "")));
   const el = h("div", null,
-    h("div", { class: "page-head" }, h("div", null, h("h1", null, "Notifications"), h("p", { class: "muted" }, "Get a message when a database or a backup needs attention."))),
+    h("div", { class: "page-head" }, h("div", null, h("h1", null, "Notifications"), h("p", { class: "muted" }, "Alerts when a database or backup needs attention."))),
     body);
   if (!can("admin")) {
     body.replaceChildren(panel("Notifications", {}, empty("key", "Admins set up notifications", "Ask an admin to send alerts to Slack, Telegram or email.")));

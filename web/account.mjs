@@ -34,17 +34,17 @@ export function formPanel(title, description, fields, submitLabel, run) {
 // Signed-in browsers, with a way to end each. The user page shows someone
 // else's: path and end name the API calls.
 export function sessionsPanel({ path, end, others = false, who = "" }) {
-  const list = h("div", { class: "flush" }, empty("clock", "Reading sessions…", ""));
+  const list = h("div", { class: "flush" }, empty("clock", "Loading…", ""));
   const actions = others ? [btn([icon("exit"), "Sign out other sessions"], () => modal({
     title: "Sign out everywhere else?", kicker: "Sessions", confirm: "Sign out other sessions",
-    body: h("p", { class: "muted" }, "Every other browser signs in again."),
+    body: h("p", { class: "muted" }, "Other browsers must sign in again."),
     run: async () => { await api("account/signout", { method: "POST" }); toast("Other sessions were signed out.", "success"); await load(); },
   }), "small")] : [];
   const el = panel("Sessions", { description: who ? `Where ${who} is signed in.` : "Where you’re signed in.", actions }, list);
   async function load() {
     let items;
     try { items = await api(path); }
-    catch (err) { list.replaceChildren(empty("error", "Could not read sessions", err.message)); return; }
+    catch (err) { list.replaceChildren(empty("error", "Could not load sessions", err.message)); return; }
     list.replaceChildren(items.length ? dataTable({ caption: "Sessions", rows: items, columns: [
       { key: "device", label: "Device", value: s => h("div", { class: "stack" },
         h("strong", null, s.device, s.current ? h("span", { class: "chip info you-chip" }, "This browser") : null),
@@ -55,7 +55,7 @@ export function sessionsPanel({ path, end, others = false, who = "" }) {
       { key: "actions", label: h("span", { class: "sr-only" }, "Actions"), cls: "actions", value: s => s.current ? null
         : btn("Sign out", () => modal({
           title: `Sign out ${s.device}?`, kicker: "Sessions", confirm: "Sign out",
-          body: h("p", { class: "muted" }, `The browser at ${s.ip || "an unknown address"} has to sign in again.`),
+          body: h("p", { class: "muted" }, `The browser at ${s.ip || "an unknown address"} must sign in again.`),
           run: async () => { await api(end(s), { method: "DELETE" }); toast("Signed out.", "success"); await load(); },
         }), "small ghost") },
     ] }) : empty("clock", who ? `${who} isn’t signed in` : "No sessions", ""));
@@ -81,7 +81,7 @@ export function accountView({ onIdentity }) {
       const username = h("input", { type: "text", id: nextId("u"), autocomplete: "username", spellcheck: "false", maxlength: "32", required: true });
       const pw = passwordField("Password", { hint: "At least 10 characters." }), confirm = passwordField("Confirm password");
       el.replaceChildren(
-        h("div", { class: "page-head" }, h("div", null, h("h1", null, "Account"), h("p", { class: "muted" }, "You are signed in with the API key."))),
+        h("div", { class: "page-head" }, h("div", null, h("h1", null, "Account"), h("p", { class: "muted" }, "Signed in with the API key."))),
         alertBox("The API key is for scripts. Create an account to sign in with.", "info"),
         setup ? formPanel("Create your administrator account", "Use it from now on.", [
           h("div", { class: "form-grid" }, h("div", { class: "field" }, h("label", { class: "field-label", for: name.id }, "Name"), name),

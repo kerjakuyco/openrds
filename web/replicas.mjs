@@ -72,14 +72,14 @@ export function createReplica(d) {
   modal({
     title: "Create read replica", kicker: d.name, confirm: "Create replica", wide: true,
     body: [
-      h("p", { class: "muted" }, `A read-only copy of ${d.name} that follows its changes within seconds. Send reads to it to take load off ${d.name}.`),
+      h("p", { class: "muted" }, `A read-only copy of ${d.name}, seconds behind. Send reads to it.`),
       h("div", { class: "form-grid" }, field("Replica DB identifier", name), field("Host port", port)),
-      multiServer() ? h("div", null, field("Server", where, { hint: "On another server, it keeps your data safe if this server is lost." }), routeNote) : null,
-      field("Instance size", size, { hint: d.engine === "valkey" ? "Keep at least the source’s memory: Valkey holds all data in memory." : "Smaller is fine for light read traffic." }),
+      multiServer() ? h("div", null, field("Server", where, { hint: "On another server, it keeps a copy if this one is lost." }), routeNote) : null,
+      field("Instance size", size, { hint: d.engine === "valkey" ? "Valkey keeps all data in memory: match the source." : "Smaller is fine for light reads." }),
       h("ul", { class: "plain-list" },
-        h("li", null, h("strong", null, "Same users. "), `It has the users and passwords of ${d.name}. Manage them there.`),
+        h("li", null, h("strong", null, "Same users. "), `Users and passwords come from ${d.name}.`),
         h("li", null, h("strong", null, "Same settings. "), `${d.diskGiB ? `${d.diskGiB} GiB storage, ` : ""}parameters and TLS as on ${d.name}.`),
-        h("li", null, h("strong", null, "No downtime. "), `${d.name} keeps running while its data is copied. Other changes to it wait until then.`)),
+        h("li", null, h("strong", null, "No downtime. "), `${d.name} keeps running while it copies.`)),
     ],
     run: async () => {
       const body = { name: name.value.trim(), port: Number(port.value) };
@@ -103,12 +103,12 @@ export function confirmPromote(d) {
   modal({
     title: `Promote ${d.name}?`, kicker: "Promote read replica", confirm: "Promote", tone: "danger", typed: d.name,
     body: [
-      h("p", { class: "muted" }, `${d.name} stops following ${d.replicaOf} and becomes a standalone database that accepts writes. To replicate again, create a new replica.`),
+      h("p", { class: "muted" }, `${d.name} stops following ${d.replicaOf} and accepts writes. This can’t be undone.`),
       h("ul", { class: "plain-list" },
         h("li", null, h("strong", null, "Same endpoint. "), "Its port, data and settings stay."),
-        h("li", null, h("strong", null, "Its own users. "), `It starts with the users and passwords of ${d.replicaOf}, then they change separately.`),
-        h("li", null, h("strong", null, `${d.replicaOf} is not changed. `), "Writes to it no longer reach this database.")),
-      behind > 5 ? alertBox(`It is ${lagLabel(behind)} behind. Changes it hasn’t received yet won’t be in it.`, "warn") : null,
+        h("li", null, h("strong", null, "Its own users. "), `Starts with the users of ${d.replicaOf}, then changes on its own.`),
+        h("li", null, h("strong", null, `${d.replicaOf} is not changed. `), "Its writes no longer reach this one.")),
+      behind > 5 ? alertBox(`It is ${lagLabel(behind)} behind. Newer changes won’t be in it.`, "warn") : null,
     ],
     run: async () => {
       track(`Promote ${d.name}`, api(`instances/${d.name}/promote`, { method: "POST" }), { success: `${d.name} is now a standalone database.` });

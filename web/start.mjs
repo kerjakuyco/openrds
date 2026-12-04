@@ -53,10 +53,13 @@ function checklist(list, { compact = false } = {}) {
     !s.done && (operate || ["connect", "offsite", "account"].includes(s.id)) ? h("a", { class: "btn small", href: s.href }, s.action) : null)));
 }
 
+// The console's port, for the tunnel command.
+const PORT = location.port || "8080";
+
 const CONCEPTS = [
-  ["db", "Database", "A PostgreSQL, MySQL or Valkey server in its own container, with its own volume, port and password."],
+  ["db", "Database", "A PostgreSQL, MySQL or Valkey server with its own container, volume, port and password."],
   ["camera", "Snapshot", "A backup you take. It stays until you delete it."],
-  ["history", "Automated backup", "A scheduled backup, daily or more often, removed after the retention period."],
+  ["history", "Automated backup", "A scheduled backup, deleted after the retention period."],
   ["shield", "Deletion protection", "Blocks deleting a database until you turn it off."],
   ["sliders", "Engine parameters", "Tuning settings such as max_connections. Applied on restart."],
   ["terminal", "SSH tunnel", "Reach a private database from your computer."],
@@ -73,7 +76,7 @@ export function startView() {
       panel("Key ideas", {}, h("div", { class: "concepts" }, CONCEPTS.map(([symbol, title, text]) => h("div", { class: "concept" },
         h("span", { class: "empty-icon" }, icon(symbol)), h("div", null, h("h3", null, title), h("p", { class: "muted" }, text)))))),
       panel("Reaching the console", { description: "Nothing is public unless you turn on public access." },
-        keyValues([["Console", "ssh -N -L 8080:127.0.0.1:8080 user@your-vps, then open http://127.0.0.1:8080"], ["A database", "See its Connectivity tab."]], "cols-2")));
+        keyValues([["Console", `ssh -N -L ${PORT}:127.0.0.1:${PORT} user@your-vps, then open http://127.0.0.1:${PORT}`], ["A database", "See its Connectivity tab."]], "cols-2")));
     if (dismissed()) body.prepend(h("div", { class: "row" }, h("span", { class: "muted" }, "The dashboard card is hidden."), btn("Show it again", () => { setFlag("openrds-start-dismissed", false); window.dispatchEvent(new Event("openrds:start")); render(); }, "small")));
   }
   render();

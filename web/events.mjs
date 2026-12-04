@@ -37,14 +37,15 @@ export function eventsView() {
     render();
     load();
   }
-  async function load() {
+  // background: following new events, which doesn't count as using the console.
+  async function load(background = false) {
     const mine = ++seq;
     try {
-      const next = await api(`activity?${query({ name: ui.name, result: ui.result, q: ui.q, offset: ui.offset, limit: PAGE })}`);
+      const next = await api(`activity?${query({ name: ui.name, result: ui.result, q: ui.q, offset: ui.offset, limit: PAGE })}`, { background });
       if (mine !== seq) return;
       page = next;
       failed = "";
-      if (page.offset > 0 && page.offset >= page.total) { ui.offset = Math.max(0, Math.floor((page.total - 1) / PAGE) * PAGE); load(); return; }
+      if (page.offset > 0 && page.offset >= page.total) { ui.offset = Math.max(0, Math.floor((page.total - 1) / PAGE) * PAGE); load(background); return; }
     } catch (err) {
       if (mine !== seq) return;
       failed = err.message;
@@ -53,7 +54,7 @@ export function eventsView() {
   }
 
   function render() {
-    if (!page) { list.replaceChildren(failed ? empty("error", "Could not read the history", failed) : empty("bell", "Reading history…", "")); pages.replaceChildren(); return; }
+    if (!page) { list.replaceChildren(failed ? empty("error", "Could not load events", failed) : empty("bell", "Loading events…", "")); pages.replaceChildren(); return; }
     if (ui.name && !page.names.includes(ui.name)) page.names = [...page.names, ui.name].sort();
     nameSel.replaceChildren(h("option", { value: "" }, "All databases and users"), ...page.names.map(n => h("option", { value: n, selected: n === ui.name }, n)));
     const filtered = ui.name || ui.result || ui.q;
@@ -72,6 +73,6 @@ export function eventsView() {
   render();
   load();
   // New events arrive with each refresh; the page follows them.
-  const stop = subscribe(changed => { if (changed.has("activity")) load(); else if (changed.has("instances")) render(); });
+  const stop = subscribe(changed => { if (changed.has("activity")) load(true); else if (changed.has("instances")) render(); });
   return { el, title: "Events", nav: "events", crumbs: [["Events"]], destroy: () => { stop(); clearTimeout(typing); } };
 }

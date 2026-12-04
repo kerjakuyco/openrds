@@ -24,13 +24,15 @@ function toggle(label, detail, checked) {
 }
 
 export function securityView() {
+  const page = { title: "Security", nav: "security", crumbs: [["Security"]] };
+  const admin = can("admin");
   const head = h("div", { class: "page-head" }, h("div", null, h("h1", null, "Security"),
-    h("p", { class: "muted" }, "Rules for signing in and reaching the console.")),
-    h("div", { class: "page-actions" }, h("a", { class: "btn", href: "#/audit" }, icon("list"), "Audit log")));
-  if (!can("admin")) {
-    return { el: empty("shield", "Administrators only", "Ask an admin to change security settings."), title: "Security", nav: "security", crumbs: [["Security"]] };
+    h("p", { class: "muted" }, "Sign-in rules and who can open the console.")),
+    admin ? h("div", { class: "page-actions" }, h("a", { class: "btn", href: "#/audit" }, icon("list"), "Audit log")) : null);
+  if (!admin) {
+    return { ...page, el: h("div", { class: "stack-gap" }, head, panel("Security", {}, empty("key", "Admins only", "Ask an admin to change these settings."))) };
   }
-  const el = h("div", { class: "stack-gap" }, head, empty("shield", "Reading the settings…", ""));
+  const el = h("div", { class: "stack-gap" }, head, panel("Security", {}, empty("shield", "Loading…", "")));
   let view = null, facts = null;
 
   const glance = () => {
@@ -38,7 +40,7 @@ export function securityView() {
     return panel("At a glance", {}, keyValues([
       ["Signed in now", `${plural(view.signedIn, "person", "people")} · ${plural(view.sessions, "session")}`],
       ["You connect from", view.you?.ip || "Unknown"],
-      ["Console allowlist", s.consoleAllowlist.length ? plural(s.consoleAllowlist.length, "address", "addresses") : "Anyone who reaches it"],
+      ["Allowed addresses", s.consoleAllowlist.length ? plural(s.consoleAllowlist.length, "address", "addresses") : "Anyone"],
       ["Audit log kept", labelOf(KEEP, s.auditRetentionDays, `${s.auditRetentionDays} days`)],
     ], "cols-4"));
   };
@@ -56,8 +58,8 @@ export function securityView() {
     facts = glance();
 
     const minLength = select(choices(LENGTHS, s.passwordMinLength, n => `${n} characters`), s.passwordMinLength);
-    const guessable = toggle("Block easy-to-guess passwords", "Common words, names, and repeated or sequential characters.", s.blockGuessablePasswords);
-    const passwords = formPanel("Passwords", "Apply when someone chooses a password.", [
+    const guessable = toggle("Block easy-to-guess passwords", "Common words, names, repeats and sequences.", s.blockGuessablePasswords);
+    const passwords = formPanel("Passwords", "For new passwords.", [
       field("Minimum length", minLength), guessable,
     ], "Save", () => save({ passwordMinLength: Number(minLength.value), blockGuessablePasswords: guessable.input.checked }));
 
@@ -66,30 +68,30 @@ export function securityView() {
     const sessions = formPanel("Sessions", "How long a sign-in lasts.", [
       h("div", { class: "form-grid" },
         field("Sign out after", hours, { hint: "Older sessions end at once." }),
-        field("Sign out when idle for", idle, { hint: "The console’s own refresh doesn’t count.", explain: "A browser that shows the console but isn’t used is idle. Ending idle sessions protects a computer left unlocked." })),
-      h("p", { class: "muted note-line" }, icon("lock"), h("span", null, "Revealing passwords, downloading backups and every admin change ask for the password again after 15 minutes.")),
+        field("Sign out when idle for", idle, { hint: "Auto-refresh doesn’t count.", explain: "Protects a computer left unlocked." })),
+      h("p", { class: "muted note-line" }, icon("lock"), h("span", null, "Sensitive actions ask for the password again after 15 minutes.")),
     ], "Save", () => save({ sessionHours: Number(hours.value), idleMinutes: Number(idle.value) }));
 
     const allow = rulesEditor(s.consoleAllowlist, { example: "203.0.113.7 or 203.0.113.0/24" });
     const proxies = h("input", { type: "text", value: s.trustedProxies.join(", "), placeholder: "172.17.0.1", spellcheck: "false", autocomplete: "off" });
     const you = view.you?.ip ? `You connect from ${view.you.ip}${view.you.remote ? `, through ${view.you.remote}` : ""}.` : "";
-    const access = formPanel("Console access", "Who may open OpenRDS.", [
+    const access = formPanel("Console access", "Who can open OpenRDS.", [
       h("div", null, h("span", { class: "field-label" }, "Allowed addresses ",
-        help("Empty lets in anyone who reaches the console. The server itself is always let in, so the command line keeps working.", "About allowed addresses")),
+        help("Empty allows everyone. The server itself is always allowed, so the command line works.", "About allowed addresses")),
       allow.el, you && h("p", { class: "hint" }, you)),
       field("Trusted proxies", proxies, { optional: true, hint: "Separate with commas.",
-        explain: "Only with a reverse proxy in front of OpenRDS. Name its address so visitors show by their own, and HTTPS through it counts as secure." }),
-      alertBox("Through an SSH tunnel, everyone shows as the server’s own Docker address.", "info"),
+        explain: "Only behind a reverse proxy. Visitors then show by their real address." }),
+      alertBox("Through an SSH tunnel, everyone shows as one Docker address.", "info"),
     ], "Save", () => save({ consoleAllowlist: allow.value(), trustedProxies: proxies.value.split(/[\s,]+/).filter(Boolean) }));
 
     const keep = select(choices(KEEP, s.auditRetentionDays, n => `${n} days`), s.auditRetentionDays);
-    const audit = formPanel("Audit log", "Every sign-in, change and password reveal, with who and from where.", [
+    const audit = formPanel("Audit log", "Who did what, and from where.", [
       field("Keep entries for", keep, { hint: "Older months are deleted." }),
     ], "Save", () => save({ auditRetentionDays: Number(keep.value) }));
 
     el.replaceChildren(head, facts, h("div", { class: "tab-grid" }, passwords, sessions), h("div", { class: "tab-grid" }, access, audit));
   }
 
-  api("security").then(render, (err) => el.replaceChildren(head, empty("error", "Could not read the settings", err.message)));
-  return { el, title: "Security", nav: "security", crumbs: [["Settings"], ["Security"]] };
+  api("security").then(render, (err) => el.replaceChildren(head, panel("Security", {}, empty("error", "Could not load settings", err.message))));
+  return { ...page, el };
 }

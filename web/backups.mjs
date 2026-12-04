@@ -142,15 +142,16 @@ export function backupsView(tab = "") {
     render();
     load();
   }
-  async function load() {
+  // background: following new backups, which doesn't count as using the console.
+  async function load(background = false) {
     if (tab === "schedules") return;
     const mine = ++seq;
     try {
-      const next = await api(`backups?${query({ kind: KIND[tab], name: ui.instance, sort: ui.sort.key, order: ui.sort.dir, offset: ui.offset, limit: PAGE })}`);
+      const next = await api(`backups?${query({ kind: KIND[tab], name: ui.instance, sort: ui.sort.key, order: ui.sort.dir, offset: ui.offset, limit: PAGE })}`, { background });
       if (mine !== seq) return;
       page = next;
       failed = "";
-      if (page.offset > 0 && page.offset >= page.total) { ui.offset = Math.max(0, Math.floor((page.total - 1) / PAGE) * PAGE); load(); return; }
+      if (page.offset > 0 && page.offset >= page.total) { ui.offset = Math.max(0, Math.floor((page.total - 1) / PAGE) * PAGE); load(background); return; }
     } catch (err) {
       if (mine !== seq) return;
       failed = err.message;
@@ -165,7 +166,7 @@ export function backupsView(tab = "") {
       return;
     }
     body.replaceChildren(main);
-    if (!page) { listSlot.replaceChildren(failed ? empty("error", "Could not read backups", failed) : empty("archive", "Loading backups…", "")); pages.replaceChildren(); return; }
+    if (!page) { listSlot.replaceChildren(failed ? empty("error", "Could not load backups", failed) : empty("archive", "Loading backups…", "")); pages.replaceChildren(); return; }
     const names = page.names.includes(ui.instance) || !ui.instance ? page.names : [...page.names, ui.instance].sort();
     filter.hidden = names.length < 2 && !ui.instance;
     filter.replaceChildren(h("option", { value: "" }, "All databases"), ...names.map(n => h("option", { value: n, selected: n === ui.instance }, n)));
@@ -184,7 +185,7 @@ export function backupsView(tab = "") {
   load();
   // A backup taken, kept or deleted changes the counts, and the page follows.
   const stop = subscribe((changed) => {
-    if (changed.has("backups") || changed.has("storage")) load();
+    if (changed.has("backups") || changed.has("storage")) load(true);
     else if (changed.has("instances")) render();
   });
   const title = BACKUP_TABS.find(([key]) => key === tab)[1];
