@@ -1,5 +1,5 @@
 // The signed-in person's own account.
-import { h, icon, api, panel, keyValues, alertBox, setAlert, toast, avatar, ROLES, nextId, modal } from "./lib.mjs";
+import { h, icon, api, panel, keyValues, alertBox, setAlert, toast, avatar, ROLES, nextId, modal, dataTable, empty, chip, ago, when, btn } from "./lib.mjs";
 import { state, subscribe } from "./store.mjs";
 
 export function passwordField(label, { autocomplete = "new-password", hint = "" } = {}) {
@@ -16,7 +16,8 @@ export function passwordField(label, { autocomplete = "new-password", hint = "" 
   return field;
 }
 
-function form(title, description, fields, submitLabel, run) {
+// A panel with a small form: run() may return a message to show when it succeeds.
+export function formPanel(title, description, fields, submitLabel, run) {
   const note = h("div", { class: "alert", role: "status", hidden: true });
   const submit = h("button", { type: "submit", class: "btn primary" }, submitLabel);
   const f = h("form", { class: "stack-form", novalidate: true }, ...fields, note, h("div", { class: "row" }, submit));
@@ -30,11 +31,50 @@ function form(title, description, fields, submitLabel, run) {
   return panel(title, { description }, f);
 }
 
+// Signed-in browsers, with a way to end each. The user page shows someone
+// else's: path and end name the API calls.
+export function sessionsPanel({ path, end, others = false, who = "" }) {
+  const list = h("div", { class: "flush" }, empty("clock", "Reading sessions…", ""));
+  const actions = others ? [btn([icon("exit"), "Sign out other sessions"], () => modal({
+    title: "Sign out everywhere else?", kicker: "Sessions", confirm: "Sign out other sessions",
+    body: h("p", { class: "muted" }, "Every other browser signs in again."),
+    run: async () => { await api("account/signout", { method: "POST" }); toast("Other sessions were signed out.", "success"); await load(); },
+  }), "small")] : [];
+  const el = panel("Sessions", { description: who ? `Where ${who} is signed in.` : "Where you’re signed in.", actions }, list);
+  async function load() {
+    let items;
+    try { items = await api(path); }
+    catch (err) { list.replaceChildren(empty("error", "Could not read sessions", err.message)); return; }
+    list.replaceChildren(items.length ? dataTable({ caption: "Sessions", rows: items, columns: [
+      { key: "device", label: "Device", value: s => h("div", { class: "stack" },
+        h("strong", null, s.device, s.current ? h("span", { class: "chip info you-chip" }, "This browser") : null),
+        h("small", null, s.ip || "Unknown address")) },
+      { key: "created", label: "Signed in", value: s => h("span", { title: when(s.createdAt) }, ago(s.createdAt)) },
+      { key: "active", label: "Last active", value: s => h("span", { title: when(s.lastActiveAt) }, ago(s.lastActiveAt)) },
+      { key: "ends", label: "Ends", value: s => h("span", { title: when(s.expiresAt) }, ago(s.expiresAt)) },
+      { key: "actions", label: h("span", { class: "sr-only" }, "Actions"), cls: "actions", value: s => s.current ? null
+        : btn("Sign out", () => modal({
+          title: `Sign out ${s.device}?`, kicker: "Sessions", confirm: "Sign out",
+          body: h("p", { class: "muted" }, `The browser at ${s.ip || "an unknown address"} has to sign in again.`),
+          run: async () => { await api(end(s), { method: "DELETE" }); toast("Signed out.", "success"); await load(); },
+        }), "small ghost") },
+    ] }) : empty("clock", who ? `${who} isn’t signed in` : "No sessions", ""));
+  }
+  load();
+  el.reload = load;
+  return el;
+}
+
+// The shortest password the security settings allow, as the session said
+// last: a saved profile answers without it.
+let minLength = 10;
+
 export function accountView({ onIdentity }) {
   const el = h("div", { class: "stack-gap" });
   function render() {
     const me = state.me;
     if (!me) return;
+    if (me.passwordMinLength) minLength = me.passwordMinLength;
     if (me.token) {
       const setup = state.users && !state.users.length;
       const name = h("input", { type: "text", id: nextId("n"), autocomplete: "name", maxlength: "64" });
@@ -43,7 +83,7 @@ export function accountView({ onIdentity }) {
       el.replaceChildren(
         h("div", { class: "page-head" }, h("div", null, h("h1", null, "Account"), h("p", { class: "muted" }, "You are signed in with the API key."))),
         alertBox("The API key is for scripts. Create an account to sign in with.", "info"),
-        setup ? form("Create your administrator account", "Use it from now on.", [
+        setup ? formPanel("Create your administrator account", "Use it from now on.", [
           h("div", { class: "form-grid" }, h("div", { class: "field" }, h("label", { class: "field-label", for: name.id }, "Name"), name),
             h("div", { class: "field" }, h("label", { class: "field-label", for: username.id }, "Username"), username)), pw, confirm,
         ], "Create account", async () => {
@@ -57,13 +97,14 @@ export function accountView({ onIdentity }) {
     }
     const name = h("input", { type: "text", id: nextId("n"), value: me.name, autocomplete: "name", maxlength: "64" });
     const current = passwordField("Current password", { autocomplete: "current-password" });
-    const next = passwordField("New password", { hint: "At least 10 characters." });
+    const next = passwordField("New password", { hint: `At least ${minLength} characters.` });
     const again = passwordField("Confirm new password");
     const role = ROLES[me.role];
+    const sessions = sessionsPanel({ path: "account/sessions", end: (s) => `account/sessions/${s.id}`, others: true });
     el.replaceChildren(
       h("div", { class: "page-head" }, h("div", { class: "row" }, avatar(me.name, "large"), h("div", null, h("h1", null, me.name), h("p", { class: "muted" }, `${me.username} · ${role.label}`)))),
       h("div", { class: "tab-grid" },
-        form("Profile", "Shown in the sidebar and events.", [h("div", { class: "field" }, h("label", { class: "field-label", for: name.id }, "Display name"), name)], "Save", async () => {
+        formPanel("Profile", "Shown in the sidebar and events.", [h("div", { class: "field" }, h("label", { class: "field-label", for: name.id }, "Display name"), name)], "Save", async () => {
           const id = await api("account", { method: "PATCH", body: { name: name.value } });
           onIdentity(id);
           return "Saved.";
@@ -71,18 +112,14 @@ export function accountView({ onIdentity }) {
         panel("Your access", {}, keyValues([["Username", me.username], ["Role", role.label]], "cols-2"), h("p", { class: "muted" }, role.text),
           h("p", { class: "muted" }, "Only an admin can change it."))),
       h("div", { class: "tab-grid" },
-        form("Password", "Signs you out everywhere else.", [current, next, again], "Change password", async () => {
+        formPanel("Password", "Signs you out everywhere else.", [current, next, again], "Change password", async () => {
           if (next.input.value !== again.input.value) throw new Error("The new passwords do not match.");
           await api("account/password", { method: "POST", body: { current: current.input.value, password: next.input.value } });
           [current, next, again].forEach(f => { f.input.value = ""; });
-          return "Password changed.";
-        }),
-        panel("Sessions", { description: "Sessions last 12 hours." }, h("p", { class: "muted" }, "Sign out everywhere except here."),
-          h("div", { class: "row" }, h("button", { type: "button", class: "btn", onclick: () => modal({
-            title: "Sign out everywhere else?", kicker: "Sessions", confirm: "Sign out other sessions",
-            body: h("p", { class: "muted" }, "Other sessions are signed out."),
-            run: async () => { await api("account/signout", { method: "POST" }); toast("Other sessions were signed out.", "success"); },
-          }) }, icon("exit"), "Sign out other sessions")))));
+          sessions.reload();
+          return "Password changed. Other sessions were signed out.";
+        })),
+      sessions);
   }
   render();
   const stop = subscribe(changed => { if (changed.has("users") || changed.has("me")) render(); });

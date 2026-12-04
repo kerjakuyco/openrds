@@ -32,9 +32,13 @@ func sendError(w http.ResponseWriter, err error) {
 	var p *problem
 	if !errors.As(err, &p) {
 		log.Printf("control plane: %v", err)
-		p = &problem{500, "Operation failed. Check the control-plane logs for details."}
+		p = &problem{status: 500, text: "Operation failed. Check the control-plane logs for details."}
 	}
-	sendJSON(w, p.status, map[string]string{"error": p.text})
+	reply := map[string]string{"error": p.text}
+	if p.code != "" {
+		reply["code"] = p.code
+	}
+	sendJSON(w, p.status, reply)
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) error {
@@ -98,8 +102,10 @@ func (f endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func handler(m *manager, a auth) http.Handler {
+	a.settings = m.security
+	a.accounts.policy = func() passwordPolicy { return m.security().passwords() }
 	api := http.NewServeMux()
-	add := func(pattern string, level int, h endpoint) { api.Handle(pattern, require(level, h)) }
+	add := func(pattern string, level int, h endpoint) { api.Handle(pattern, a.guard(pattern, level, h)) }
 	add("GET /api/host", roleViewer, func(w http.ResponseWriter, r *http.Request) error {
 		host, err := m.host(r.Context())
 		if err == nil {
@@ -123,6 +129,7 @@ func handler(m *manager, a auth) http.Handler {
 		if err := decode(w, r, &spec); err != nil {
 			return err
 		}
+		noteAudit(r.Context(), spec.Name, "")
 		if err := m.prepareNetwork(&spec); err != nil {
 			return err
 		}
@@ -393,6 +400,7 @@ func handler(m *manager, a auth) http.Handler {
 			return err
 		}
 		spec := body.instanceSpec
+		noteAudit(r.Context(), spec.Name, "From a backup of "+b.Name)
 		if spec.Parameters == nil {
 			spec.Parameters = maps.Clone(b.Parameters) // omitted or null inherits; {} restores defaults
 		}
@@ -463,6 +471,8 @@ func handler(m *manager, a auth) http.Handler {
 	replicaRoutes(add, m)
 	serverRoutes(add, m)
 	moveRoutes(add, m)
+	auditRoutes(add, m)
+	securityRoutes(add, m, a)
 	add("GET /api/storage/backups", roleOperator, func(w http.ResponseWriter, r *http.Request) error {
 		list, err := m.remoteBackups(r.Context())
 		if err == nil {
@@ -491,15 +501,28 @@ func handler(m *manager, a auth) http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := a.identify(r)
 		if !ok {
+			if r.Header.Get("Authorization") != "" {
+				ip := requestInfoFrom(r.Context()).IP
+				m.audit.addLimited("key\x00"+ip, auditFrom(r.Context(), "Use the API", "", "denied", "The API key was not accepted."))
+			}
 			sendError(w, fail(401, "Sign in to continue."))
 			return
 		}
-		ctx, cancel := requestContext(withIdentity(r.Context(), id), r.Method)
-		defer cancel()
-		if acceptsGzip(r) {
-			w = gzipAllowed{w}
+		if id.Session != "" {
+			// The console's refresh every 15 seconds keeps a session seen, not active.
+			a.sessions.touch(id.Session, r.Header.Get("X-OpenRDS-Refresh") == "")
 		}
-		api.ServeHTTP(w, r.WithContext(ctx))
+		note := &auditNote{}
+		ctx, cancel := requestContext(withAuditNote(withIdentity(r.Context(), id), note), r.Method)
+		defer cancel()
+		rec := &auditRecorder{ResponseWriter: w}
+		var out http.ResponseWriter = rec
+		if acceptsGzip(r) {
+			out = gzipAllowed{rec}
+		}
+		req := r.WithContext(ctx)
+		api.ServeHTTP(out, req)
+		m.auditRequest(req, rec.status, rec.body, note)
 	})
 	files, err := webAssets()
 	if err != nil {
@@ -510,10 +533,24 @@ func handler(m *manager, a auth) http.Handler {
 	mux.Handle("/", static)
 	safe := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
-		w.Header().Set("Cache-Control", "no-store")
-		safe.ServeHTTP(w, r)
+		info := m.inspect(r)
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cache-Control", "no-store")
+		if info.Secure {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if r.URL.Path != "/healthz" && !m.consoleAllows(info.addr) {
+			m.audit.addLimited("allow\x00"+info.IP, auditEntry{IP: info.IP, Agent: info.Agent, Action: "Open the console", Result: "denied",
+				Status: http.StatusForbidden, Detail: "The address isn’t on the console allowlist.", Request: r.Method + " " + r.URL.Path})
+			m.securityAlert("allow\x00"+info.IP, "Console refused "+orUnknown(info.IP), "The address isn’t on the console allowlist.")
+			sendError(w, fail(403, "This address may not use the OpenRDS console. Ask an administrator to add it to the allowlist."))
+			return
+		}
+		safe.ServeHTTP(w, r.WithContext(withRequestInfo(r.Context(), info)))
 	})
 }

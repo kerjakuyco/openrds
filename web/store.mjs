@@ -43,7 +43,7 @@ export async function sync() {
   if (!state.signedIn) return;
   const id = ++syncID;
   const keys = Object.keys(RESOURCES).filter(k => k !== "users" || can("admin"));
-  const results = await Promise.allSettled(keys.map(k => api(RESOURCES[k]())));
+  const results = await Promise.allSettled(keys.map(k => api(RESOURCES[k](), { background: true })));
   if (id !== syncID || !state.signedIn) return;
   const changed = new Set(), problems = [];
   results.forEach((res, i) => {

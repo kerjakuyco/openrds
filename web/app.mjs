@@ -1,5 +1,5 @@
 // Sign-in, the workspace shell and the hash router.
-import { h, icon, api, onUnauthorized, setAlert, empty } from "./lib.mjs";
+import { h, icon, api, onUnauthorized, onConfirm, setAlert, empty, modal, ApiError } from "./lib.mjs";
 import { state, sync, startPolling, reset, subscribe, operations, loadEngines, setMe, can, markEventsSeen } from "./store.mjs";
 import { dashboardView } from "./dashboard.mjs";
 import { databasesView } from "./databases.mjs";
@@ -10,7 +10,9 @@ import { storageView } from "./storage.mjs";
 import { eventsView } from "./events.mjs";
 import { usersView } from "./users.mjs";
 import { notificationsView } from "./notifications.mjs";
-import { accountView } from "./account.mjs";
+import { accountView, passwordField } from "./account.mjs";
+import { securityView } from "./policies.mjs";
+import { auditView } from "./audit.mjs";
 import { startView } from "./start.mjs";
 import { serversView } from "./servers.mjs";
 import { renderAuth } from "./auth.mjs";
@@ -50,6 +52,8 @@ const ROUTES = [
   [/^\/events$/, () => { markEventsSeen(); return eventsView(); }],
   [/^\/users$/, () => usersView()],
   [/^\/notifications$/, () => notificationsView()],
+  [/^\/security$/, () => securityView()],
+  [/^\/audit$/, () => auditView()],
   [/^\/account$/, () => accountView({ onIdentity })],
 ];
 const LEGACY = { overview: "/", databases: "/databases", backups: "/backups", activity: "/events",
@@ -156,6 +160,26 @@ async function showLogin(message = "") {
   showAuth(setup ? "setup" : "login", { message });
 }
 onUnauthorized(() => { if (state.signedIn) showLogin("Your session ended. Sign in again."); });
+
+// Sensitive actions ask for the password again after a while. The request
+// that needed it waits for this dialog, then runs again.
+onConfirm(() => new Promise((resolve, reject) => {
+  const key = Boolean(state.me?.token);
+  const secret = passwordField(key ? "API key" : "Password", { autocomplete: key ? "off" : "current-password" });
+  let confirmed = false;
+  const dlg = modal({
+    title: "Confirm it’s you", kicker: "Security", confirm: "Continue",
+    body: [h("p", { class: "muted" }, key ? "Enter the API key to continue." : "Enter your password to continue. You won’t be asked again for 15 minutes."), secret],
+    run: async () => {
+      await api("session/confirm", { method: "POST", body: { password: secret.input.value }, retry: false });
+      confirmed = true;
+      resolve();
+    },
+  });
+  dlg.classList.add("confirm-dialog");
+  dlg.addEventListener("close", () => { if (!confirmed) reject(new ApiError("Not confirmed, so nothing changed.", 403, "cancelled")); });
+  secret.input.focus();
+}));
 
 async function showWorkspace(id) {
   setMe(id);

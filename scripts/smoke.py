@@ -797,7 +797,21 @@ def exercise_accounts():
         assert returning("session", "POST", {"username": f"smoke-viewer-{suffix}", "password": f"viewer-{suffix}-password"})[0] == 200
         events = api("activity")
         assert any(e["action"] == "Set account password" and e["actor"] == f"smoke-viewer-{suffix}" for e in events)
-        print("accounts: invitations, sign-in, roles and audit trail passed", flush=True)
+        # Sessions are listed, the password can be entered again, and the audit
+        # log has both sign-ins with their address and checks out.
+        # The viewer is signed in twice: where the invitation was accepted, and here.
+        sessions = returning("account/sessions")[1]
+        assert len(sessions) == 2 and [s["current"] for s in sessions].count(True) == 1, sessions
+        assert all(s["device"] == "Python" and s["ip"] for s in sessions), sessions
+        assert operator("session/confirm", "POST", {"password": "wrong-password"})[0] == 403
+        assert operator("session/confirm", "POST", {"password": f"operator-{suffix}-password"})[0] == 204
+        audit = api(f"audit?q=smoke-viewer-{suffix}&limit=100")["items"]
+        assert any(e["action"] == "Sign in" and e["result"] == "failure" and e.get("detail") == "Wrong password" for e in audit), audit
+        assert any(e["action"] == "Sign in" and e["result"] == "success" and e.get("ip") for e in audit), audit
+        assert api("audit/verify")["ok"]
+        rules = api("security")["settings"]
+        assert rules["passwordMinLength"] >= 10 and rules["sessionHours"] >= 1, rules
+        print("accounts: invitations, sign-in, roles, sessions, confirmation and audit log passed", flush=True)
     finally:
         for user_id in created:
             api(f"users/{user_id}", "DELETE")

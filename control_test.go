@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 type runFunc func(context.Context, []string, io.Reader, io.Writer, ...string) error
@@ -99,10 +98,16 @@ func TestSessionAndSecretBoundaries(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), r.Password) || strings.Contains(w.Body.String(), r.RootPassword) {
 		t.Fatal("connection endpoint did not return only the requested user's credentials")
 	}
-	exp := fmt.Sprint(time.Now().Add(-time.Second).Unix())
-	cookie.Value = exp + "." + (auth{token: token}).sign(exp)
+	stale := *cookie
+	stale.Value = cookie.Value[:17] + strings.Repeat("0", 64)
+	if w := request("GET", "/api/activity", "", &stale, "", ""); w.Code != 401 {
+		t.Fatal("a session with the wrong secret was accepted")
+	}
+	if w := request("DELETE", "/api/session", "", cookie, "", ""); w.Code != 204 {
+		t.Fatalf("sign out: %d", w.Code)
+	}
 	if w := request("GET", "/api/activity", "", cookie, "", ""); w.Code != 401 {
-		t.Fatal("expired session accepted")
+		t.Fatal("a signed-out session still works")
 	}
 }
 

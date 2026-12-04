@@ -1030,6 +1030,7 @@ func serverRoutes(add func(string, int, endpoint), m *manager) {
 		if err := decode(w, r, &req); err != nil {
 			return err
 		}
+		noteAudit(r.Context(), req.Name, "Address: "+req.Address)
 		s, err := m.addServer(r.Context(), req)
 		if err == nil {
 			sendJSON(w, 201, s)

@@ -29,6 +29,12 @@ async function run() {
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
     const errors = [];
+    // Sensitive actions ask for the password again after 15 minutes without one.
+    await page.addLocatorHandler(page.getByRole("dialog", { name: /Confirm it.s you/ }), async (dialog) => {
+      await dialog.getByLabel("Password", { exact: true }).fill(admin.password);
+      await dialog.getByRole("button", { name: "Continue" }).click();
+      await dialog.waitFor({ state: "hidden" });
+    });
     page.on("pageerror", err => errors.push(err.message));
     // A fresh install asks for the administrator account straight away. If
     // accounts already exist, sign in through an invite made with the API key.
@@ -321,6 +327,25 @@ async function run() {
     await channel.getByRole("button", { name: "Cancel" }).click();
     await page.getByText("No channels yet").waitFor();
 
+    // Security settings save each panel; the audit log records the change and checks out.
+    await page.locator('nav#nav [data-nav="security"]').click();
+    await page.getByRole("heading", { name: "Security", level: 1 }).waitFor();
+    const sessionRules = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Sessions", exact: true }) });
+    const idle = sessionRules.getByLabel("Sign out when idle for");
+    await idle.selectOption("120");
+    await sessionRules.getByRole("button", { name: "Save" }).click();
+    await sessionRules.getByText("Saved.").waitFor();
+    await idle.selectOption("0");
+    await sessionRules.getByRole("button", { name: "Save" }).click();
+    await page.locator('nav#nav [data-nav="audit"]').click();
+    await page.getByRole("heading", { name: "Audit log", level: 1 }).waitFor();
+    await page.getByRole("cell", { name: /Change security settings/ }).first().waitFor();
+    await page.getByRole("button", { name: "Check integrity" }).click();
+    await page.getByRole("dialog").getByRole("heading", { name: "The log is intact" }).waitFor();
+    await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+    await page.goto(`${base}/#/account`);
+    await page.getByText("This browser", { exact: true }).waitFor();
+
     // Restore form is prefilled from the snapshot.
     await page.locator('nav#nav [data-nav="backups"]').click();
     await page.getByRole("tab", { name: "Snapshots" }).click();
@@ -399,7 +424,7 @@ async function run() {
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await page.getByRole("heading", { name: "Open your workspace" }).waitFor();
     assert.deepEqual(errors, []);
-    console.log("Browser: first-run setup, create with parameters and tags, overview, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, sidebar groups, backups tabs, servers, notifications, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, invite and viewer role, mobile layout and sign out passed.");
+    console.log("Browser: first-run setup, create with parameters and tags, overview, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, sidebar groups, backups tabs, servers, notifications, security settings, audit log, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, invite and viewer role, mobile layout and sign out passed.");
   } finally {
     await browser.close();
     for (const db of await api("instances")) if (db.name === name) await api(`instances/${name}`, "DELETE");

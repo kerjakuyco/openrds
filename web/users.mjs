@@ -95,6 +95,11 @@ function rowActions(u) {
     u.status === "invited" ? h("button", { type: "button", class: "btn small", onclick: () => resetLink(u) }, icon("refresh"), "Resend invite") : null,
     menu("", [
       u.status !== "invited" ? { label: "Reset password", icon: "key", run: () => resetLink(u) } : null,
+      u.status === "active" ? { label: "Sign out everywhere", icon: "exit", run: () => modal({
+        title: `Sign ${u.name} out everywhere?`, kicker: "Users", confirm: "Sign out",
+        body: h("p", { class: "muted" }, "Every browser they use has to sign in again. The password stays the same."),
+        run: async () => { await api(`users/${u.id}/signout`, { method: "POST" }); toast(`${u.name} was signed out everywhere.`, "success"); },
+      }) } : null,
       { label: disabled ? "Enable" : "Disable", icon: disabled ? "play" : "stop", run: () => modal({
         title: disabled ? `Enable ${u.name}?` : `Disable ${u.name}?`, kicker: "Users", confirm: disabled ? "Enable" : "Disable",
         body: h("p", { class: "muted" }, disabled ? "They can sign in again." : "They’re signed out until you enable the account."),

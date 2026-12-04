@@ -40,7 +40,9 @@ var passwordIterations = 600_000
 
 const (
 	inviteLifetime = 72 * time.Hour
-	lockoutAfter   = 5
+	lockoutAfter   = 5  // failed sign-ins in a row that lock a username
+	addressLimit   = 20 // failed sign-ins from one address in addressWindow that lock it out
+	addressWindow  = 15 * time.Minute
 	usernameRule   = "Use a username of 2–32 lowercase letters, digits, dots, hyphens or underscores, starting with a letter or digit."
 	linkInvalid    = "This link is not valid. It may have been used or have expired; ask an administrator for a new one."
 )
@@ -102,6 +104,7 @@ type identity struct {
 	Role     string `json:"role"`
 	Token    bool   `json:"token"`
 	Client   string `json:"-"` // "command line" for the built-in commands
+	Session  string `json:"-"` // the browser session, when signed in through one
 }
 
 var tokenIdentity = identity{Username: "api-key", Name: "API key", Role: "admin", Token: true}
@@ -175,18 +178,6 @@ var dummyHash = sync.OnceValue(func() string {
 	return h
 })
 
-func checkNewPassword(password, username string) error {
-	switch n := utf8.RuneCountInString(password); {
-	case n < 10:
-		return fail(400, "Use a password of at least 10 characters.")
-	case n > 128:
-		return fail(400, "Use a password of at most 128 characters.")
-	case strings.EqualFold(password, username):
-		return fail(400, "Choose a password that is not your username.")
-	}
-	return nil
-}
-
 func cleanName(name, username string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -214,20 +205,24 @@ func newSecret() (secret, hash string) {
 
 type throttle struct {
 	failures int
+	start    time.Time // of the counting window, for addresses
 	until    time.Time
 }
 
 // Accounts for the console, kept in users.json in the control volume.
 type accounts struct {
-	mu    sync.Mutex
-	path  string
-	list  []user
-	fails map[string]*throttle // failed sign-ins by username
-	now   func() time.Time
+	mu        sync.Mutex
+	path      string
+	list      []user
+	fails     map[string]*throttle // failed sign-ins in a row, by username
+	addresses map[string]*throttle // failed sign-ins, by the address they came from
+	now       func() time.Time
+	policy    func() passwordPolicy // the rules for new passwords
 }
 
 func openAccounts(path string) (*accounts, error) {
-	a := &accounts{path: path, fails: make(map[string]*throttle), now: time.Now}
+	a := &accounts{path: path, fails: make(map[string]*throttle), addresses: make(map[string]*throttle), now: time.Now,
+		policy: func() passwordPolicy { return basicPasswords }}
 	err := readJSON(path, &a.list)
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
@@ -291,7 +286,7 @@ func (a *accounts) setup(username, name, password string) (user, error) {
 	if name, err = cleanName(name, username); err != nil {
 		return user{}, err
 	}
-	if err := checkNewPassword(password, username); err != nil {
+	if err := a.policy().check(password, username, name); err != nil {
 		return user{}, err
 	}
 	hash, err := hashPassword(password)
@@ -308,15 +303,65 @@ func (a *accounts) setup(username, name, password string) (user, error) {
 	return u, a.change(func(list []user) ([]user, error) { return append(list, u), nil })
 }
 
+// Why a sign-in failed, for the audit log, and whether it just locked the username.
+type loginOutcome struct {
+	reason string
+	locked bool
+}
+
+// Callers hold mu.
+func (a *accounts) lockedOut(username, address string, now time.Time) (string, error) {
+	if t := a.fails[username]; t != nil && now.Before(t.until) {
+		return "Locked after repeated failures", fail(429, fmt.Sprintf("Too many failed sign-ins for this account. Try again in %s.", t.until.Sub(now).Round(time.Second)))
+	}
+	if t := a.addresses[address]; address != "" && t != nil && now.Before(t.until) {
+		return "Too many failures from this address", fail(429, fmt.Sprintf("Too many failed sign-ins from your address. Try again in %s.", t.until.Sub(now).Round(time.Second)))
+	}
+	return "", nil
+}
+
+// Count a failure against the username and the address it came from. It
+// reports whether the username just became locked. Callers hold mu.
+func (a *accounts) failed(username, address string, now time.Time) bool {
+	if len(a.fails) > 10000 {
+		clear(a.fails) // bound memory under a flood of made-up usernames
+	}
+	t := a.fails[username]
+	if t == nil {
+		t = &throttle{}
+		a.fails[username] = t
+	}
+	t.failures++
+	if t.failures >= lockoutAfter {
+		t.until = now.Add(min(30*time.Second<<min(t.failures-lockoutAfter, 5), 15*time.Minute))
+	}
+	if address != "" {
+		if len(a.addresses) > 10000 {
+			clear(a.addresses)
+		}
+		w := a.addresses[address]
+		if w == nil || now.Sub(w.start) >= addressWindow {
+			w = &throttle{start: now}
+			a.addresses[address] = w
+		}
+		if w.failures++; w.failures >= addressLimit {
+			w.until = now.Add(addressWindow)
+		}
+	}
+	return t.failures == lockoutAfter
+}
+
 // Five failures in a row lock a username for 30 seconds, doubling up to 15
-// minutes. Unknown usernames are throttled the same way, so they reveal nothing.
-func (a *accounts) login(username, password string) (user, error) {
+// minutes. Unknown usernames are throttled the same way, so they reveal
+// nothing. Twenty failures from one address within 15 minutes, whatever the
+// usernames, lock that address out for 15 minutes.
+func (a *accounts) login(username, password, address string) (user, loginOutcome, error) {
 	key := strings.ToLower(strings.TrimSpace(username))
 	now := a.now()
 	a.mu.Lock()
-	if t := a.fails[key]; t != nil && now.Before(t.until) {
+	if reason, err := a.lockedOut(key, address, now); err != nil {
 		a.mu.Unlock()
-		return user{}, fail(429, fmt.Sprintf("Too many failed sign-ins for this account. Try again in %s.", t.until.Sub(now).Round(time.Second)))
+		return user{}, loginOutcome{reason: reason}, err
 	}
 	var u user
 	found := a.byUsername(key)
@@ -328,35 +373,58 @@ func (a *accounts) login(username, password string) (user, error) {
 	if stored == "" {
 		stored = dummyHash()
 	}
-	ok := checkPassword(stored, password) && found >= 0 && u.active()
+	right := checkPassword(stored, password)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !ok {
-		if len(a.fails) > 10000 {
-			clear(a.fails) // bound memory under a flood of made-up usernames
+	if !right || found < 0 || !u.active() {
+		reason := "Wrong password"
+		switch {
+		case found < 0:
+			reason = "No such account"
+		case u.Disabled:
+			reason = "Account disabled"
+		case u.Password == "":
+			reason = "Invitation not accepted yet"
 		}
-		t := a.fails[key]
-		if t == nil {
-			t = &throttle{}
-			a.fails[key] = t
-		}
-		t.failures++
-		if t.failures >= lockoutAfter {
-			t.until = now.Add(min(30*time.Second<<min(t.failures-lockoutAfter, 5), 15*time.Minute))
-		}
-		return user{}, fail(401, "The username or password is not correct.")
+		return user{}, loginOutcome{reason: reason, locked: a.failed(key, address, now)}, fail(401, "The username or password is not correct.")
 	}
 	delete(a.fails, key)
 	i := a.index(u.ID)
 	if i < 0 {
-		return user{}, fail(401, "The username or password is not correct.")
+		return user{}, loginOutcome{reason: "No such account"}, fail(401, "The username or password is not correct.")
 	}
 	stamp := now.UTC()
 	err := a.change(func(list []user) ([]user, error) {
 		list[i].LastLogin = &stamp
 		return list, nil
 	})
-	return a.list[i], err
+	return a.list[i], loginOutcome{}, err
+}
+
+// verify checks a signed-in person's password before a sensitive action,
+// under the same lockout as signing in.
+func (a *accounts) verify(id, password, address string) (loginOutcome, error) {
+	now := a.now()
+	a.mu.Lock()
+	i := a.index(id)
+	if i < 0 {
+		a.mu.Unlock()
+		return loginOutcome{reason: "No such account"}, fail(401, "Sign in to continue.")
+	}
+	u := a.list[i]
+	if reason, err := a.lockedOut(u.Username, address, now); err != nil {
+		a.mu.Unlock()
+		return loginOutcome{reason: reason}, err
+	}
+	a.mu.Unlock()
+	right := checkPassword(u.Password, password)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !right {
+		return loginOutcome{reason: "Wrong password", locked: a.failed(u.Username, address, now)}, fail(403, "The password is not correct.")
+	}
+	delete(a.fails, u.Username)
+	return loginOutcome{}, nil
 }
 
 // Admins create an account with a one-time link; the person picks their own password.
@@ -415,7 +483,7 @@ func (a *accounts) redeem(secret, password string) (user, error) {
 	if err != nil {
 		return user{}, err
 	}
-	if err := checkNewPassword(password, u.Username); err != nil {
+	if err := a.policy().check(password, u.Username, u.Name); err != nil {
 		return user{}, err
 	}
 	hash, err := hashPassword(password)
@@ -563,28 +631,36 @@ func (a *accounts) rename(id, name string) (user, error) {
 
 // A new password, or "sign out everywhere" with an empty one, ends every session
 // of the account; the caller then starts a fresh one for the current browser.
-func (a *accounts) changePassword(id, current, next string) (user, error) {
-	a.mu.Lock()
-	i := a.index(id)
-	var u user
-	if i >= 0 {
-		u = a.list[i]
+// The current password is checked under the sign-in lockout, so a session
+// left open can't be used to guess it.
+func (a *accounts) changePassword(id, current, next, address string) (user, loginOutcome, error) {
+	if outcome, err := a.verify(id, current, address); err != nil {
+		if errorStatus(err) == 403 {
+			err = fail(403, "The current password is not correct.")
+		}
+		return user{}, outcome, err
 	}
-	a.mu.Unlock()
-	if i < 0 {
-		return user{}, fail(404, "Account not found.")
+	u, ok := a.find(id)
+	if !ok {
+		return user{}, loginOutcome{}, fail(404, "Account not found.")
 	}
-	if !checkPassword(u.Password, current) {
-		return user{}, fail(403, "The current password is not correct.")
-	}
-	if err := checkNewPassword(next, u.Username); err != nil {
-		return user{}, err
+	if err := a.policy().check(next, u.Username, u.Name); err != nil {
+		return user{}, loginOutcome{}, err
 	}
 	hash, err := hashPassword(next)
 	if err != nil {
-		return user{}, err
+		return user{}, loginOutcome{}, err
 	}
-	return a.bump(id, hash)
+	u, err = a.bump(id, hash)
+	return u, loginOutcome{}, err
+}
+
+// An administrator signs someone out everywhere. Your own sessions are under Account.
+func (a *accounts) signOut(actor identity, id string) (user, error) {
+	if !actor.Token && actor.ID == id {
+		return user{}, fail(409, "Sign yourself out from Account → Sessions.")
+	}
+	return a.bump(id, "")
 }
 
 func (a *accounts) bump(id, hash string) (user, error) {

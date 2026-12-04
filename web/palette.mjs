@@ -21,7 +21,11 @@ function entries() {
   if (can("operator")) list.push({ group: "Actions", label: "Create database", hint: "New PostgreSQL, MySQL or Valkey", href: "#/databases/new", icon: "plus" });
   if (can("admin")) list.push({ group: "Actions", label: "Add a server", hint: "Run databases on another machine", href: "#/servers", icon: "plus", open: "add-server" });
   for (const [label, href, symbol] of PAGES) list.push({ group: "Pages", label, href, icon: symbol });
-  if (can("admin")) list.push({ group: "Pages", label: "Users", href: "#/users", icon: "users" }, { group: "Pages", label: "Notifications", href: "#/notifications", icon: "alert" });
+  if (can("admin")) {
+    list.push({ group: "Pages", label: "Users", href: "#/users", icon: "users" }, { group: "Pages", label: "Notifications", href: "#/notifications", icon: "alert" },
+      { group: "Pages", label: "Security", href: "#/security", icon: "shield", keywords: "password session allowlist idle timeout" },
+      { group: "Pages", label: "Audit log", href: "#/audit", icon: "list", keywords: "sign-in history who export" });
+  }
   for (const d of [...(state.instances || [])].sort((a, b) => a.name.localeCompare(b.name))) {
     const st = statusOf(d);
     list.push({ group: "Databases", label: d.name, hint: `${d.engineLabel} · ${st.label}${(state.servers || []).length > 1 ? ` · ${d.serverName}` : ""}`,

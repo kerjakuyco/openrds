@@ -20,23 +20,40 @@ func testAuth(t *testing.T, m *manager, token string) auth {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return auth{token: token, accounts: people}
+	return auth{token: token, accounts: people, sessions: openSessions(filepath.Join(m.dir, "sessions.json"))}
 }
 
 // One browser: it keeps whatever session cookie the server sets.
 type client struct {
-	h      http.Handler
-	cookie *http.Cookie
-	bearer string
+	h       http.Handler
+	cookie  *http.Cookie
+	bearer  string
+	agent   string            // User-Agent
+	remote  string            // the address it connects from, "203.0.113.7:51000"
+	headers map[string]string // sent with every request
 }
 
 func (c *client) do(method, path, body string) (int, string) {
+	code, body, _ := c.send(method, path, body)
+	return code, body
+}
+
+func (c *client) send(method, path, body string) (int, string, http.Header) {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	if c.cookie != nil {
 		r.AddCookie(c.cookie)
 	}
 	if c.bearer != "" {
 		r.Header.Set("Authorization", "Bearer "+c.bearer)
+	}
+	if c.agent != "" {
+		r.Header.Set("User-Agent", c.agent)
+	}
+	if c.remote != "" {
+		r.RemoteAddr = c.remote
+	}
+	for k, v := range c.headers {
+		r.Header.Set(k, v)
 	}
 	w := httptest.NewRecorder()
 	c.h.ServeHTTP(w, r)
@@ -49,7 +66,7 @@ func (c *client) do(method, path, body string) (int, string) {
 			}
 		}
 	}
-	return w.Code, w.Body.String()
+	return w.Code, w.Body.String(), w.Header()
 }
 
 type workspace struct {
@@ -64,6 +81,8 @@ func newWorkspace(t *testing.T) *workspace {
 	a := testAuth(t, m, "test-token")
 	ws := &workspace{m: m, a: a, h: handler(m, a), clock: time.Now()}
 	a.accounts.now = func() time.Time { return ws.clock }
+	a.sessions.now = func() time.Time { return ws.clock }
+	m.audit.now = func() time.Time { return ws.clock }
 	return ws
 }
 
@@ -326,24 +345,34 @@ func TestPasswordChangeEndsOtherSessions(t *testing.T) {
 	}
 }
 
-func TestSessionsFromBeforeAccountsStillWork(t *testing.T) {
+// Cookies from before sessions were kept on the server sign in again.
+func TestOldSessionCookiesSignInAgain(t *testing.T) {
 	ws := newWorkspace(t)
 	exp := fmt.Sprint(time.Now().Add(time.Hour).Unix())
-	legacy := &client{h: ws.h, cookie: &http.Cookie{Name: sessionCookie, Value: exp + "." + ws.a.sign(exp)}}
-	code, body := legacy.do("GET", "/api/session", "")
-	if code != 200 || !strings.Contains(body, `"token":true`) {
-		t.Fatalf("legacy session: %d %s", code, body)
+	for _, value := range []string{exp + "." + strings.Repeat("ab", 32), "t." + exp + ".00", "u.someone.0." + exp + ".00", "", "x.y", strings.Repeat("a", 16) + "." + strings.Repeat("b", 64)} {
+		old := &client{h: ws.h, cookie: &http.Cookie{Name: sessionCookie, Value: value}}
+		if code, _ := old.do("GET", "/api/session", ""); code != 401 {
+			t.Fatalf("cookie %q was accepted", value)
+		}
 	}
-	forged := &client{h: ws.h, cookie: &http.Cookie{Name: sessionCookie, Value: "u.someone.0." + exp + "." + ws.a.sign(exp)}}
-	if code, _ := forged.do("GET", "/api/session", ""); code != 401 {
-		t.Fatal("a cookie with a mismatched signature was accepted")
+	// A browser signed in with the API key can create the first account,
+	// and then holds that account's session instead.
+	key := &client{h: ws.h, bearer: "test-token"}
+	if code, _ := key.do("POST", "/api/session", ""); code != 204 || key.cookie == nil {
+		t.Fatal("no session from the API key")
 	}
-	// An admin-token session can create the first account without the raw token.
-	if code, body := legacy.do("POST", "/api/setup", `{"username":"ada","password":"analytical-engine"}`); code != 201 || !strings.Contains(body, `"username":"ada"`) {
-		t.Fatalf("setup from an admin-token session: %d %s", code, body)
+	key.bearer = ""
+	if code, body := key.do("GET", "/api/session", ""); code != 200 || !strings.Contains(body, `"token":true`) {
+		t.Fatalf("API key session: %d %s", code, body)
 	}
-	if code, body := legacy.do("GET", "/api/session", ""); code != 200 || strings.Contains(body, `"token":true`) {
+	if code, body := key.do("POST", "/api/setup", `{"username":"ada","password":"analytical-engine"}`); code != 201 || !strings.Contains(body, `"username":"ada"`) {
+		t.Fatalf("setup from an API key session: %d %s", code, body)
+	}
+	if code, body := key.do("GET", "/api/session", ""); code != 200 || strings.Contains(body, `"token":true`) {
 		t.Fatalf("setup did not switch the browser to the new account: %d %s", code, body)
+	}
+	if n, _ := ws.a.sessions.count(defaultSecurity()); n != 1 {
+		t.Fatalf("the API key session outlived the switch: %d sessions", n)
 	}
 }
 

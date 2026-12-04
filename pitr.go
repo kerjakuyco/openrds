@@ -724,6 +724,7 @@ func pitrRoutes(add func(string, int, endpoint), m *manager) {
 		if err := decode(w, r, &req); err != nil {
 			return err
 		}
+		noteAudit(r.Context(), "", "New database: "+req.Name)
 		if err := m.restoreToTime(r.Context(), r.PathValue("name"), req); err != nil {
 			return err
 		}

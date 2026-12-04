@@ -91,15 +91,33 @@ export function sizeLabel(d) {
 // ---------- requests
 
 export class ApiError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
+  constructor(message, status, code = "") { super(message); this.status = status; this.code = code; }
 }
 let unauthorized = () => {};
 export const onUnauthorized = (fn) => { unauthorized = fn; };
 
-export async function api(path, { method = "GET", body, token } = {}) {
+// Sensitive actions ask for the password again when it was last entered a
+// while ago. The app shows the dialog; every request waits on the same one.
+let confirmer = null, confirming = null;
+export const onConfirm = (fn) => { confirmer = fn; };
+export function confirmIdentity() {
+  if (!confirmer) return Promise.reject(new ApiError("Sign in again to continue.", 403));
+  confirming ||= confirmer().finally(() => { confirming = null; });
+  return confirming;
+}
+
+// Before a download the browser navigates to, which can't show the dialog.
+export async function ensureConfirmed() {
+  const me = await api("session");
+  if (!me.confirmedUntil || Date.parse(me.confirmedUntil) - Date.now() < 15000) await confirmIdentity();
+}
+
+// background: the console's own refresh, which doesn't keep an idle session going.
+export async function api(path, { method = "GET", body, token, background = false, retry = true } = {}) {
   const headers = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (background) headers["X-OpenRDS-Refresh"] = "1";
   let res;
   try {
     res = await fetch(`/api/${path}`, { method, headers, credentials: "same-origin", cache: "no-store",
@@ -108,10 +126,14 @@ export async function api(path, { method = "GET", body, token } = {}) {
     throw new ApiError("No response. Is your SSH tunnel open?", 0);
   }
   if (!res.ok) {
-    let message;
-    try { message = (await res.json()).error; } catch { /* a proxy page rather than JSON */ }
+    let message, code = "";
+    try { ({ error: message, code = "" } = await res.json()); } catch { /* a proxy page rather than JSON */ }
     if (res.status === 401) unauthorized();
-    throw new ApiError(message || `Request failed (HTTP ${res.status}).`, res.status);
+    if (res.status === 403 && code === "confirm" && retry && !background) {
+      await confirmIdentity();
+      return api(path, { method, body, token, retry: false });
+    }
+    throw new ApiError(message || `Request failed (HTTP ${res.status}).`, res.status, code);
   }
   return res.status === 204 ? null : res.json();
 }

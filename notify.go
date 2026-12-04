@@ -40,10 +40,11 @@ const (
 	categoryHealth   = "health"   // a database is unhealthy, crashed, ran out of memory, stopped, or recovered
 	categoryFailures = "failures" // an operation such as a backup, restore or copy failed
 	categoryDisk     = "disk"     // free space for backups runs low, or recovers
+	categorySecurity = "security" // sign-ins locked, new administrators, security settings changed
 )
 
 var (
-	notifyCategories = []string{categoryHealth, categoryFailures, categoryDisk}
+	notifyCategories = []string{categoryHealth, categoryFailures, categoryDisk, categorySecurity}
 	channelKinds     = []string{"slack", "discord", "telegram", "webhook", "email"}
 	smtpSecurity     = []string{"starttls", "tls", "none"}
 
@@ -251,7 +252,7 @@ func checkChannel(in notifyChannel, current *notifyChannel, cfg notifyConfig) (n
 	}
 	for _, c := range ch.Categories {
 		if !slices.Contains(notifyCategories, c) {
-			return ch, fail(400, "Choose events from health, failures and disk.")
+			return ch, fail(400, "Choose events from health, failures, disk and security.")
 		}
 	}
 	if len(categories) == 0 {
@@ -774,6 +775,30 @@ func (m *manager) alertFailure(e event) {
 		a.Detail = strings.TrimSpace(a.Detail + " Started by " + e.Actor + ".")
 	}
 	m.notify(a)
+}
+
+// The same security alert, such as an address the allowlist keeps
+// refusing, is sent again only after this long.
+const securityRepeat = time.Hour
+
+// Tell the channels that receive security events. A key sends each alert
+// once per securityRepeat; an empty one always sends.
+func (m *manager) securityAlert(key, title, detail string) {
+	now := time.Now().UTC()
+	if key != "" {
+		m.alerts.mu.Lock()
+		if m.alerts.sent == nil {
+			m.alerts.sent = make(map[string]time.Time)
+		}
+		key = "security\x00" + key
+		if last, ok := m.alerts.sent[key]; ok && now.Sub(last) < securityRepeat {
+			m.alerts.mu.Unlock()
+			return
+		}
+		m.alerts.sent[key] = now
+		m.alerts.mu.Unlock()
+	}
+	m.notify(alert{Category: categorySecurity, Severity: "warning", Title: title, Detail: detail, At: now})
 }
 
 // ---------- monitoring

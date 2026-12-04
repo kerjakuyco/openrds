@@ -2,7 +2,7 @@
 
 Everything the console does is available over HTTP, for scripts and automation. See the [user guide](guide.md) for what each feature does.
 
-Scripts send the API key as `Authorization: Bearer <key>`; it has the Admin role. Print it on the server with `docker compose exec openrds openrds api-key`, and keep it secret. Browsers sign in with an account and get a 12-hour HTTP-only session cookie. Each endpoint needs at least the role in the table: viewer for reading, operator for changes, credentials and backup downloads, and admin for accounts. Inventory endpoints omit credentials; the connection endpoint returns them on request.
+Scripts send the API key as `Authorization: Bearer <key>`; it has the Admin role. Print it on the server with `docker compose exec openrds openrds api-key`, and keep it secret. Browsers sign in with an account and get an HTTP-only session cookie that lasts as long as the security settings say (12 hours by default). Each endpoint needs at least the role in the table: viewer for reading, operator for changes, credentials and backup downloads, and admin for accounts. Inventory endpoints omit credentials; the connection endpoint returns them on request.
 
 ```sh
 TOKEN=$(docker compose exec -T openrds openrds api-key)
@@ -59,14 +59,22 @@ Only `name`, `engine` and `port` are required. An omitted `version` means the en
 | DELETE | `/backups/{id}` |
 | GET | `/status` — public: `{"setup": true}` until the first account exists |
 | POST | `/setup` — public until the first account exists: `{"username","name","password"}` creates the administrator and signs in |
-| POST / GET / DELETE | `/session` — sign in with `{"username","password"}`, read who you are, sign out |
+| POST / GET / DELETE | `/session` — sign in with `{"username","password"}`, read who you are (with `confirmedUntil` and `passwordMinLength`), sign out |
+| POST | `/session/confirm` — enter the password again as `{"password"}` (a browser signed in with the API key sends the key) |
 | GET / POST | `/invites/{secret}` — public: read an invite or reset link, or set the password with `{"password"}` |
 | GET / POST | `/users` — admin: list accounts, or invite one with `{"username","name","role"}`; returns the link secret once |
 | PATCH / DELETE | `/users/{id}` — admin: change `name`, `role` or `disabled`, or delete |
 | POST | `/users/{id}/reset` — admin: sign the account out and issue a new link |
+| GET / DELETE | `/users/{id}/sessions`, `/users/{id}/sessions/{session}` — admin: where someone is signed in, and end one; POST `/users/{id}/signout` ends them all |
 | PATCH | `/account` — your `name`; POST `/account/password` with `{"current","password"}`; POST `/account/signout` ends your other sessions |
+| GET / DELETE | `/account/sessions`, `/account/sessions/{id}` — your sessions, `[{"id","current","device","ip","createdAt","lastActiveAt","expiresAt",…}]`, and end one |
+| GET / PUT | `/security` — admin: the security settings, `{"passwordMinLength","blockGuessablePasswords","sessionHours","idleMinutes","consoleAllowlist","trustedProxies","auditRetentionDays"}`. GET also returns `defaults`, `you` (your address as the console sees it), `sessions` and `signedIn`. PUT replaces them all, and refuses with `409` an allowlist that leaves out your own address |
+| GET | `/audit` — admin: the newest 20,000 audit entries, newest first, filtered by `actor`, `result` (`success`, `failure` or `denied`), `q`, `since` and `until`, with `limit` and `offset`: `{"items","total","count","offset","limit","actors","oldestAt","retentionDays"}` |
+| GET | `/audit/export?format=csv` or `format=json` — admin: every kept entry that matches the same filters, oldest first, as CSV or JSON Lines; `/audit/verify` checks the hash chain: `{"ok","entries","files","from","to","problem"}` |
 
-Roles: viewer for every GET except `/connection` and `/download`, which need operator like all changes; admin for `/users` and `/notifications`. Backups report `kind` (`manual` or `automated`), `expiresAt` for automated backups, `final` for final snapshots, and `compression` (`gzip`) when OpenRDS compressed the dump, as it does for MySQL. Base backups for point-in-time recovery have `startedAt` and `dataKey`: PostgreSQL's also `format: "physical"`, MySQL's the binary log position they were taken at, `binlogFile` and `binlogPos`. `bytes` is the size stored and downloaded.
+Roles: viewer for every GET except `/connection` and `/download`, which need operator like all changes; admin for `/users`, `/notifications`, `/security` and `/audit`. Errors are `{"error": "…"}`, with a `code` where a client should act on it. Backups report `kind` (`manual` or `automated`), `expiresAt` for automated backups, `final` for final snapshots, and `compression` (`gzip`) when OpenRDS compressed the dump, as it does for MySQL. Base backups for point-in-time recovery have `startedAt` and `dataKey`: PostgreSQL's also `format: "physical"`, MySQL's the binary log position they were taken at, `binlogFile` and `binlogPos`. `bytes` is the size stored and downloaded.
+
+**Confirming.** In a browser session, revealing or resetting a database password, adding, changing or deleting a database user, downloading or deleting a backup, deleting a database, exporting the audit log, and every admin change need the password entered within the last 15 minutes. Otherwise they answer `403` with `{"error": "…", "code": "confirm"}`: send `POST /session/confirm` and repeat the request. Requests with the API key are not asked. The console sends `X-OpenRDS-Refresh: 1` on its background refresh so it doesn't keep an idle session alive; other requests count as use.
 
 Replies larger than about 1.4 KB are gzip-compressed for clients that send `Accept-Encoding: gzip` (`curl --compressed`).
 

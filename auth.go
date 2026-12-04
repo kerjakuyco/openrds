@@ -1,23 +1,17 @@
 package main
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"time"
 )
 
-const sessionCookie = "openrds_session"
-const sessionLifetime = 12 * time.Hour
-
+// The API key in the control volume, which scripts send as a bearer token
+// and the built-in commands use. It has the Admin role.
 func adminToken(dir string) (string, error) {
 	path := filepath.Join(dir, "admin-token")
 	b, err := os.ReadFile(path)
@@ -47,10 +41,18 @@ func adminToken(dir string) (string, error) {
 	return token, closeErr
 }
 
-// The API key in the control volume signs sessions, so rotating it signs everyone out.
 type auth struct {
 	token    string
 	accounts *accounts
+	sessions *sessionStore
+	settings func() securitySettings // the console's security settings; the defaults when nil
+}
+
+func (a auth) rules() securitySettings {
+	if a.settings == nil {
+		return defaultSecurity()
+	}
+	return a.settings()
 }
 
 func (a auth) bearer(r *http.Request) bool {
@@ -58,15 +60,8 @@ func (a auth) bearer(r *http.Request) bool {
 	return ok && subtle.ConstantTimeCompare([]byte(value), []byte(a.token)) == 1
 }
 
-func (a auth) sign(payload string) string {
-	h := hmac.New(sha256.New, []byte(a.token))
-	h.Write([]byte("openrds-session:" + payload))
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-// identify returns who made the request. A session cookie is a payload and its
-// signature: "t.<expiry>" for the admin token or "u.<id>.<epoch>.<expiry>" for
-// an account. A bare "<expiry>" is an admin-token session from before accounts.
+// identify returns who made the request: the API key, or the account of a
+// session that still lasts.
 func (a auth) identify(r *http.Request) (identity, bool) {
 	if a.bearer(r) {
 		id := tokenIdentity
@@ -79,52 +74,101 @@ func (a auth) identify(r *http.Request) (identity, bool) {
 	if err != nil {
 		return identity{}, false
 	}
-	cut := strings.LastIndexByte(c.Value, '.')
-	if cut < 0 || !hmac.Equal([]byte(c.Value[cut+1:]), []byte(a.sign(c.Value[:cut]))) {
+	ss, ok := a.sessions.lookup(c.Value, a.rules())
+	if !ok {
 		return identity{}, false
 	}
-	fields := strings.Split(c.Value[:cut], ".")
-	live := func(expiry string) bool {
-		unix, err := strconv.ParseInt(expiry, 10, 64)
-		return err == nil && unix > time.Now().Unix()
-	}
-	switch {
-	case len(fields) == 1 && live(fields[0]), len(fields) == 2 && fields[0] == "t" && live(fields[1]):
-		return tokenIdentity, true
-	case len(fields) == 4 && fields[0] == "u" && live(fields[3]):
-		// Disabling an account, resetting it or changing its password raises
-		// the epoch, which ends sessions issued before.
-		if u, ok := a.accounts.find(fields[1]); ok && u.active() && strconv.Itoa(u.Epoch) == fields[2] {
-			return identityOf(u), true
+	if ss.Key {
+		// A new API key ends the browser sessions the old one started.
+		if subtle.ConstantTimeCompare([]byte(ss.KeyID), []byte(keyID(a.token))) != 1 {
+			a.sessions.end(ss.ID)
+			return identity{}, false
 		}
+		id := tokenIdentity
+		id.Session = ss.ID
+		return id, true
 	}
-	return identity{}, false
+	// Disabling an account, resetting it or changing its password raises its
+	// epoch, which ends the sessions it had.
+	u, ok := a.accounts.find(ss.UserID)
+	if !ok || !u.active() || u.Epoch != ss.Epoch {
+		a.sessions.end(ss.ID)
+		return identity{}, false
+	}
+	id := identityOf(u)
+	id.Session = ss.ID
+	return id, true
 }
 
-// startSession signs in the browser as an account, or as the admin token when u is nil.
-func (a auth) startSession(w http.ResponseWriter, r *http.Request, u *user) {
-	expiry := strconv.FormatInt(time.Now().Add(sessionLifetime).Unix(), 10)
-	payload := "t." + expiry
+// startSession signs the browser in as an account, or as the API key when u is nil.
+func (a auth) startSession(w http.ResponseWriter, r *http.Request, u *user) error {
+	info := requestInfoFrom(r.Context())
+	rules := a.rules()
+	userID, key, epoch := "", keyID(a.token), 0
 	if u != nil {
-		payload = fmt.Sprintf("u.%s.%d.%s", u.ID, u.Epoch, expiry)
+		userID, key, epoch = u.ID, "", u.Epoch
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: payload + "." + a.sign(payload), Path: "/api/",
-		HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLifetime.Seconds())})
+	value, _, err := a.sessions.start(userID, key, epoch, info, rules)
+	if err != nil {
+		return err
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: value, Path: "/api/", HttpOnly: true, Secure: info.Secure,
+		SameSite: http.SameSiteStrictMode, MaxAge: rules.SessionHours * 3600})
+	return nil
 }
 
-func (a auth) endSession(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/api/", HttpOnly: true, Secure: r.TLS != nil,
+func (a auth) endSession(w http.ResponseWriter, r *http.Request, id identity) error {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/api/", HttpOnly: true, Secure: requestInfoFrom(r.Context()).Secure,
 		SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	if id.Session == "" {
+		return nil
+	}
+	return a.sessions.end(id.Session)
 }
 
 var roleNames = map[int]string{roleViewer: "Viewer", roleOperator: "Operator", roleAdmin: "Admin"}
 
-// require admits a request only if its identity has at least the given role.
-func require(level int, next http.Handler) http.Handler {
+// Reveals and changes that a signed-in person confirms with their password
+// when they last entered it more than confirmWindow ago. Every change an
+// administrator makes is one too.
+var sensitiveRoutes = map[string]bool{
+	"GET /api/instances/{name}/connection":             true,
+	"POST /api/instances/{name}/password":              true,
+	"POST /api/instances/{name}/users":                 true,
+	"POST /api/instances/{name}/users/{user}/password": true,
+	"DELETE /api/instances/{name}/users/{user}":        true,
+	"DELETE /api/instances/{name}":                     true,
+	"GET /api/backups/{id}/download":                   true,
+	"DELETE /api/backups/{id}":                         true,
+	"DELETE /api/storage/backups/{id}":                 true,
+	"GET /api/audit/export":                            true,
+}
+
+func sensitive(pattern string, level int) bool {
+	method, _, _ := strings.Cut(pattern, " ")
+	return sensitiveRoutes[pattern] || level == roleAdmin && method != http.MethodGet && method != http.MethodHead
+}
+
+var errConfirm = &problem{status: 403, code: "confirm", text: "Enter your password again to continue."}
+
+// guard admits a request only if its identity has at least the given role,
+// and on a sensitive route, only from a person who entered their password
+// recently. Scripts with the API key are not asked.
+func (a auth) guard(pattern string, level int, next http.Handler) http.Handler {
+	careful := sensitive(pattern, level)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if id, _ := identityFrom(r.Context()); id.level() < level {
+		id, _ := identityFrom(r.Context())
+		if id.level() < level {
 			sendError(w, fail(403, fmt.Sprintf("This needs the %s role. Ask an administrator for access.", roleNames[level])))
 			return
+		}
+		if careful && id.Session != "" {
+			if !a.sessions.confirmed(id.Session) {
+				skipAudit(r.Context())
+				sendError(w, errConfirm)
+				return
+			}
+			a.sessions.confirm(id.Session, false) // each sensitive action keeps the window open
 		}
 		next.ServeHTTP(w, r)
 	})

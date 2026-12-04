@@ -15,6 +15,7 @@ const CATEGORIES = [
   { value: "health", title: "Database health", short: "Health", symbol: "pulse", detail: "Unhealthy, crashed, out of memory or stopped, and healthy again." },
   { value: "failures", title: "Failed operations", short: "Failures", symbol: "error", detail: "Backups, restores, copies to storage and changes that failed." },
   { value: "disk", title: "Disk space", short: "Disk", symbol: "disk", detail: "Free space for backups runs low, and recovers." },
+  { value: "security", title: "Security", short: "Security", symbol: "shield", detail: "Sign-ins locked, a new admin, security settings changed, and refused addresses." },
 ];
 const URL_HINTS = {
   slack: "In Slack, add the Incoming Webhooks app to a channel and copy its URL.",

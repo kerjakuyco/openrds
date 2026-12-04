@@ -1,5 +1,5 @@
 // Snapshots and automated backups: the recovery library.
-import { h, icon, api, modal, dataTable, empty, panel, bytes, when, ago, plural, scheduleLabel, toast, btn, menu, isLive, query, serverPager } from "./lib.mjs";
+import { h, icon, api, modal, dataTable, empty, panel, bytes, when, ago, plural, scheduleLabel, toast, btn, menu, isLive, query, serverPager, ensureConfirmed } from "./lib.mjs";
 import { state, subscribe, sync, instance, engine, can } from "./store.mjs";
 import { markDownloaded } from "./start.mjs";
 import { editBackups } from "./settings.mjs";
@@ -28,7 +28,11 @@ async function keep(b) {
   await sync();
 }
 
-function download(b) {
+// Downloads ask for the password first when it was entered a while ago:
+// the browser leaves for the file, so it can't show the dialog then.
+async function download(b) {
+  try { await ensureConfirmed(); }
+  catch (err) { if (err.code !== "cancelled") toast(err.message, "error"); return; }
   markDownloaded();
   location.href = `/api/backups/${b.id}/download`; // an attachment, so the page stays
 }

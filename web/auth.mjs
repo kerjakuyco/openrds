@@ -3,7 +3,8 @@
 import { h, icon, api, setAlert, nextId } from "./lib.mjs";
 
 const USERNAME = /^[a-z0-9][a-z0-9._-]{1,31}$/;
-const MIN_PASSWORD = 10;
+// The shortest password allowed; an invitation says what the settings ask for.
+let MIN_PASSWORD = 10;
 
 // ---- introduction beside the form
 
@@ -259,6 +260,7 @@ export async function renderAuth(target, { mode, message = "", secret = "", done
       target.replaceChildren(...heading("Invitation", "This link doesn’t work", err.message), back);
       return;
     }
+    MIN_PASSWORD = info.passwordMinLength || MIN_PASSWORD;
     content = [...heading(info.reset ? "Password reset" : "Invitation", info.reset ? `New password for ${info.name}` : `Welcome, ${info.name}`,
       `Your username is ${info.username}.`), inviteForm(info, secret, done)];
   } else if (mode === "setup") {

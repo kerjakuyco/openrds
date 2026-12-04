@@ -164,7 +164,7 @@ export function usersTab(d) {
 
 // ---- network access
 
-function rulesEditor(initial, { scope = "", example = "203.0.113.7 or 203.0.113.0/24" } = {}) {
+export function rulesEditor(initial, { scope = "", example = "203.0.113.7 or 203.0.113.0/24" } = {}) {
   const rows = h("div", { class: "rule-rows" });
   function addRow(rule = { cidr: "", description: "" }) {
     const cidr = h("input", { type: "text", value: rule.cidr, placeholder: example, spellcheck: "false", autocomplete: "off", "aria-label": `${scope}Source address or range` });

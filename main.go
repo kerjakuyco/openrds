@@ -54,7 +54,8 @@ func main() {
 	prepare, cancelPrepare := context.WithTimeout(context.Background(), 2*time.Minute)
 	m.prepareDisks(prepare)
 	cancelPrepare()
-	srv := &http.Server{Addr: env("OPENRDS_LISTEN", "127.0.0.1:8080"), Handler: handler(m, auth{token: token, accounts: people}),
+	sessions := openSessions(filepath.Join(dir, "sessions.json"))
+	srv := &http.Server{Addr: env("OPENRDS_LISTEN", "127.0.0.1:8080"), Handler: handler(m, auth{token: token, accounts: people, sessions: sessions}),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: time.Minute}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -63,6 +64,7 @@ func main() {
 	go m.maintain(ctx)
 	go m.sampleMetrics(ctx)
 	go m.syncAllImages(ctx) // an updated console brings new helper images
+	go sessions.flushEvery(ctx, m.security)
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
 	log.Printf("OpenRDS listening on %s", srv.Addr)
@@ -79,4 +81,5 @@ func main() {
 	if err := m.history.save(); err != nil {
 		log.Printf("saving metric history: %v", err)
 	}
+	sessions.flush()
 }

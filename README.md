@@ -43,8 +43,9 @@ Each database runs in its own container with its own volume, network and generat
 - **A console that answers at a glance.** The database list shows live load, copyable endpoints and replicas under their source, and previews any database beside the list with its last hour of CPU, memory and connections and quick actions. Each database opens on an overview of its health, how to connect, replication, backups and recent events. **Jump to** (Ctrl K, or ⌘K on a Mac) finds any page, database or server in a few keystrokes.
 - **Fast at any size.** Lists of databases, backups and events come in pages, so the console stays quick with hundreds of databases and thousands of backups, even over a slow SSH tunnel.
 - **Easy to operate.** Monitoring charts with connections, throughput and cache hit ratio, Performance insights with the top statements and what runs now, logs and events, deletion protection, settings that apply now or at the next restart, and a dashboard that recommends what to fix. Snapshots and restores of large databases finish even if your browser disconnects, and backups never fill the disk your databases need.
-- **Made for teams.** Accounts with admin, operator and viewer roles, invitations, password resets and an audit trail.
-- **Alerts where you work.** Slack, Discord, Telegram, webhook or email messages when a database turns unhealthy, crashes or runs out of memory, an operation fails, or disk space runs low.
+- **Made for teams.** Accounts with admin, operator and viewer roles, invitations and password resets. Everyone sees and ends their own sessions, and sensitive actions ask for the password again.
+- **An audit log you can check.** Every sign-in, change, password reveal and refusal, with who, from which address and browser, and the outcome. Filter it, export it as CSV or JSON Lines, and check that no entry was edited or removed. Admins set password rules, session and idle timeouts, and which addresses may open the console.
+- **Alerts where you work.** Slack, Discord, Telegram, webhook or email messages when a database turns unhealthy, crashes or runs out of memory, an operation fails, disk space runs low, or sign-ins are locked and security settings change.
 - **Simple to run.** One Go binary and Docker. No external services, no frontend build step.
 
 ## Supported engines
@@ -139,7 +140,7 @@ flowchart LR
 | Guide | What's inside |
 | --- | --- |
 | [Install guide](docs/install.md) | Set up a Linux VPS step by step, with screenshots: prepare the server, install, first database, backups, alerts, team, internet access, more servers, updates, uninstall and troubleshooting. |
-| [User guide](docs/guide.md) | Databases and versions, access and security, servers, connection pooling, read replicas, settings, backups and point-in-time recovery, accounts and roles, notifications, monitoring, where state lives. |
+| [User guide](docs/guide.md) | Databases and versions, access and security, servers, connection pooling, read replicas, settings, backups and point-in-time recovery, accounts and roles, security settings and the audit log, notifications, monitoring, where state lives. |
 | [HTTP API](docs/api.md) | Authentication, every endpoint, the roles they need, and examples. |
 | [Contributing](CONTRIBUTING.md) | Development setup, project layout, tests and pull requests. |
 | [Security policy](SECURITY.md) | How to report a vulnerability privately. |

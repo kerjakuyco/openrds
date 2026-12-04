@@ -1155,6 +1155,7 @@ func replicaRoutes(add func(string, int, endpoint), m *manager) {
 		if err := decode(w, r, &req); err != nil {
 			return err
 		}
+		noteAudit(r.Context(), "", "Replica: "+req.Name)
 		if err := m.createReplica(r.Context(), r.PathValue("name"), req); err != nil {
 			return err
 		}

@@ -28,14 +28,24 @@ const maxTags = 50
 type problem struct {
 	status int
 	text   string
+	code   string // for the console to act on, such as "confirm": enter the password again
 }
 
 func (p *problem) Error() string { return p.text }
 
-func fail(status int, text string) error { return &problem{status, text} }
+func fail(status int, text string) error { return &problem{status: status, text: text} }
+
+// The HTTP status an error answers with.
+func errorStatus(err error) int {
+	var p *problem
+	if errors.As(err, &p) {
+		return p.status
+	}
+	return 500
+}
 
 // Returned while another operation holds the instance, so background work can retry.
-var errBusy = &problem{409, "An operation is already running for this instance."}
+var errBusy = &problem{status: 409, text: "An operation is already running for this instance."}
 
 type instanceSpec struct {
 	Name                string            `json:"name"`
@@ -150,6 +160,8 @@ type manager struct {
 	replication replicationState
 	servers     serverState
 	moving      map[string]moveStep // moves running now, by database
+	sec         securityState       // console security settings; see policy.go
+	audit       *auditLog           // who did what; see audit.go
 }
 
 func openManager(dir, templates string, docker dockerRunner) (*manager, error) {
@@ -167,6 +179,7 @@ func openManager(dir, templates string, docker dockerRunner) (*manager, error) {
 	}
 	m := &manager{dir: dir, templates: templates, docker: docker, busy: make(map[string]bool), attempts: make(map[string]time.Time), space: diskSpace}
 	m.history.init(filepath.Join(dir, "metrics.json"), defaultSampleInterval)
+	m.audit = newAuditLog(filepath.Join(dir, "audit"), func() int { return m.security().AuditRetentionDays })
 	return m, nil
 }
 

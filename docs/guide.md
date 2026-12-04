@@ -181,7 +181,15 @@ Everyone signs in with their own username and password. Each account has a role:
 
 The server enforces the role on every API request; the console hides what a role cannot do. An admin invites someone from **Users**. OpenRDS returns a one-time link that expires after 72 hours, and the person chooses their own password with it, so the admin never handles it. **Reset password** signs the account out everywhere and issues a new link. Disabling an account signs it out at once. You cannot change your own role, disable or delete yourself, or leave OpenRDS without an active administrator.
 
-Passwords have at least 10 characters and are stored as PBKDF2-SHA256 hashes with 600,000 iterations. Five failed sign-ins in a row lock that username for 30 seconds, doubling up to 15 minutes. A session lasts 12 hours. Changing your password, or **Account → Sign out other sessions**, ends the account's other sessions. Events record who did what: an account name, `command line` for the reset command below, `API key` for scripts, or OpenRDS itself for scheduled work.
+Passwords have at least 10 characters, or the length set under **Settings → Security**, and are stored as PBKDF2-SHA256 hashes with 600,000 iterations. Passwords that are easy to guess are refused: common words and patterns such as `Password123!` or `Welcome2026`, repeated or sequential characters, and the person's own username or name. The rules apply when someone chooses a password; existing passwords keep working.
+
+Five failed sign-ins in a row lock that username for 30 seconds, doubling up to 15 minutes. Twenty failures from one address within 15 minutes lock that address out for 15 minutes, whichever usernames it tries. Both are recorded in the audit log, and a lock is sent to the **Security** notification channels.
+
+**Sessions** are kept on the server; the browser holds only a random secret in an HTTP-only cookie. A session lasts 12 hours, and can also end after a while without use (see [Security settings](#security-settings)). The console's own refresh every 15 seconds doesn't count as use. **Account → Sessions** lists where you're signed in, with the browser, address and last activity, and signs out any one of them; **Sign out other sessions** ends all but this one, and so does changing your password. An admin can sign someone out everywhere from **Users**.
+
+**Confirm it's you.** Revealing or resetting a database password, adding, changing or deleting a database user, downloading or deleting a backup, deleting a database, exporting the audit log, and every change only an admin can make ask for your password again when you last entered it more than 15 minutes ago. Each of them starts the 15 minutes again, so a series of changes asks once. Scripts that send the API key are not asked.
+
+Events record who did what: an account name, `command line` for the reset command below, `API key` for scripts, or OpenRDS itself for scheduled work. The [audit log](#audit-log) records more: sign-ins, refusals, and where each request came from.
 
 **Forgot your password?** Another administrator can send you a reset link from **Users**. If you are the only administrator, run this on the server, in the OpenRDS folder, and open the link it prints:
 
@@ -190,6 +198,39 @@ docker compose exec openrds openrds reset-password YOUR_USERNAME
 ```
 
 Accounts decide who can do what once connected; the network decides who can connect. The console still listens only on the VPS, so each person reaches it through their own SSH tunnel, or through a TLS reverse proxy you put in front of it.
+
+## Security settings
+
+Admins change these under **Settings → Security**. Each panel saves on its own, and the change is recorded in the audit log and sent to the **Security** notification channels.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| **Minimum length** | 10 characters | 10 to 64 characters, for new passwords. |
+| **Block easy-to-guess passwords** | On | Refuses common words and patterns, repeated or sequential characters, and the person's own name. |
+| **Sign out after** | 12 hours | 1 hour to 1 week from sign-in. Shortening it ends older sessions at once. |
+| **Sign out when idle for** | Never | 5 minutes to 24 hours without use, and no longer than the session. |
+| **Allowed addresses** | Anyone who reaches the console | Addresses or ranges, such as `203.0.113.7` or `203.0.113.0/24`, that may open the console. The server itself is always let in, so the command line keeps working, and `/healthz` always answers. OpenRDS refuses a list that leaves out the address you are saving from. |
+| **Trusted proxies** | None | The addresses of reverse proxies in front of the console. OpenRDS then takes a visitor's address from `X-Forwarded-For` (the last address that isn't a trusted proxy) and HTTPS from `X-Forwarded-Proto`; anyone else's headers are ignored. |
+| **Keep entries for** | 1 year | How long the audit log keeps entries: 90 days to 5 years in the console, 30 days to 10 years through the API. |
+
+Through an SSH tunnel, everyone arrives from the server's own Docker address, such as `172.17.0.1`, so the allowlist can't tell people apart there. Use it with a reverse proxy, a VPN or a private network. Someone at an address that isn't allowed sees an error page; the refusal is recorded and sent to the **Security** channels, once a minute and once an hour per address.
+
+When the console is reached over HTTPS, through a trusted proxy or directly, its session cookie is marked Secure and it sends `Strict-Transport-Security`. Every page also turns off camera, microphone, location and payment features, keeps other windows from reaching it, and allows no scripts or styles from elsewhere.
+
+## Audit log
+
+**Settings → Audit log** records who did what, from where, for admins:
+
+- sign-ins and sign-outs, including failures with the username that was tried, locks, and invitations accepted;
+- every change through the console, the API or the command line;
+- password reveals, backup downloads and audit log exports;
+- requests refused for lack of a role, and visits from addresses outside the allowlist.
+
+Each entry has the time, the person and how they connected (console, API key or command line), their role, the address and browser, the action and what it acted on, the outcome (**Succeeded**, **Failed** or **Denied**), the HTTP status and any error message. Filter by person, outcome, period or text, in pages of 50; the page follows new entries. Repeated refusals, such as a script with a wrong API key, are recorded once a minute each.
+
+The newest 20,000 entries show in the console. **Export** downloads every kept entry that matches the filters, oldest first: **CSV** for spreadsheets, or **JSON Lines** exactly as stored. Cells that would start a spreadsheet formula are prefixed with `'`.
+
+The log lives in `audit/` in the control volume, one file a month, readable only by OpenRDS. Months older than the retention period are deleted, and the oldest months also go once the log passes 512 MiB. Each entry carries the SHA-256 hash of the one before it, so **Check integrity** finds an entry that was edited, removed or slipped in, and a log that was cut short. Someone with root on the server could still rewrite the whole chain: to keep a copy out of their reach, export the log regularly or ship the JSON Lines to a log store you trust.
 
 ## Notifications
 
@@ -200,6 +241,7 @@ Admins choose where OpenRDS sends problems under **Settings → Notifications**,
 | **Database health** | A database turns unhealthy, crashes and is restarted by Docker (with a separate message when it ran out of memory), keeps crashing while starting, or stops on its own; and when it is healthy again. |
 | **Failed operations** | Any operation in Events that failed, such as an automated backup, a restore or a copy to backup storage. The same failure is sent again only after 6 hours, so a copy retried every 10 minutes sends one message. |
 | **Disk space** | Free space for backups falls below twice the reserve, falls below the reserve so backups pause, and recovers. |
+| **Security** | Sign-ins are locked after repeated failures, someone becomes an admin, security settings change, or an address outside the allowlist opens the console. The same lock or address is sent again only after an hour. Channels added before this kind existed don't include it: edit them to tick **Security**. |
 
 OpenRDS checks every database once a minute. Changes an operation makes, such as a reboot or a stop you asked for, are not alerts, and the first check after the console starts only takes note. Health changes also appear in **Events**, where OpenRDS is shown as their author.
 
@@ -216,7 +258,8 @@ For email, set up the server first: host, port, STARTTLS or TLS, an optional use
 | **Databases** | Filter by name, port, tag, engine, status or server; sort by any column; select a database to preview it, and use **Modify** or **Actions** (start, stop, reboot, take snapshot, move, delete). Long lists show 50 at a time, with a source's replicas on its page. Each database page follows the RDS console: a summary, then tabs for its overview, how to connect, database users, monitoring, performance, backups, settings, and logs and events. |
 | **Backups** | Every recovery point, with tabs for **All**, **Snapshots** and **Automated**: restore, download, keep or delete them. Pages of 50, sorted by any column and filtered by database. **Schedules** shows one row per database with its schedule, how many backups it keeps, its last and next backup, and a **Turn on** or **Change** button that edits the schedule in place. |
 | **Events** | Review the last 1,000 operations with who ran them and failure details, in pages of 50, filtered by database or user, outcome or text. The sidebar counts new failures since your last visit. |
-| **Users** and **Account** | Admins search and filter accounts, invite people, change a role straight from the list, resend pending invites, reset passwords, and disable or delete accounts. Everyone can rename themselves, change their password and sign out other sessions. |
+| **Users** and **Account** | Admins search and filter accounts, invite people, change a role straight from the list, resend pending invites, reset passwords, sign someone out everywhere, and disable or delete accounts. Everyone can rename themselves, change their password, and see and end their sessions. |
+| **Security** and **Audit log** | Admins set password and session rules and who may reach the console, and read, filter, export and check the audit log. See [Security settings](#security-settings) and [Audit log](#audit-log). |
 
 The **Monitoring** tab charts CPU utilization (as a share of the CPU limit, or of the host when unlimited), memory in use against the limit, and network and disk throughput over the last 1, 3, 6, 12 or 24 hours. Every 30 seconds (`OPENRDS_METRICS_INTERVAL`, 5s–5m) the control plane reads each running database’s container statistics from the Docker Engine API, four databases at a time on each server and every server at once. The Docker CLI rounds statistics to three significant digits, which would make long-running throughput coarse. Readings are kept for 24 hours in memory and saved to `metrics.json` every five minutes and at shutdown, so an update keeps the charts. Each chart has a table view and a keyboard-readable crosshair.
 
@@ -238,13 +281,13 @@ The console stays quick with hundreds of databases and thousands of backups. It 
 
 ### Navigation
 
-The sidebar puts Dashboard, Databases, Servers, Backups and Events first. Below them, groups fold away: **Needs attention** appears only while a database needs you, and **Settings** holds Backup storage and, for administrators, Users and Notifications. **Jump to** at its top, or **Ctrl K** (**⌘K** on a Mac) anywhere, finds any page, database or server by a few letters, and offers Create database and Add a server. Until you finish or hide it, a small Getting started card at its foot shows your progress. Collapse the sidebar to icons on a desktop; on a phone it opens as a drawer. It follows the light or dark theme. The account menu at its foot holds account settings, the light, dark or system theme, and sign-out.
+The sidebar puts Dashboard, Databases, Servers, Backups and Events first. Below them, groups fold away: **Needs attention** appears only while a database needs you, and **Settings** holds Backup storage and, for administrators, Users, Notifications, Security and Audit log. **Jump to** at its top, or **Ctrl K** (**⌘K** on a Mac) anywhere, finds any page, database or server by a few letters, and offers Create database and Add a server. Until you finish or hide it, a small Getting started card at its foot shows your progress. Collapse the sidebar to icons on a desktop; on a phone it opens as a drawer. It follows the light or dark theme. The account menu at its foot holds account settings, the light, dark or system theme, and sign-out.
 
 ## Where state lives
 
-- `openrds_control` is the Docker volume mounted at `/var/lib/openrds`. It holds the API key (`admin-token`), accounts (`users.json`, with password hashes), instance metadata and database passwords, backup storage settings (`offsite.json`), notification settings (`notifications.json`), the TLS certificate authority and database certificates (`tls/`), generated Compose overrides, activity history, metric history, and completed backups.
+- `openrds_control` is the Docker volume mounted at `/var/lib/openrds`. It holds the API key (`admin-token`), accounts (`users.json`, with password hashes), sessions (`sessions.json`, with only a hash of each browser's secret), security settings (`security.json`), the audit log (`audit/`), instance metadata and database passwords, backup storage settings (`offsite.json`), notification settings (`notifications.json`), the TLS certificate authority and database certificates (`tls/`), generated Compose overrides, activity history, metric history, and completed backups.
 - Each database has its own named data volume. Its internal Compose project name is in `instances/<name>.json` in the control volume. Treat this metadata as secret.
 - The control plane uses the host Docker socket to operate these projects and read their statistics, and Docker over SSH for other servers; anyone with shell access to the server, the API key or an administrator account is a trusted operator.
 - Other servers are in `servers/`, and the console's SSH key, pinned host keys and SSH settings in `ssh/`. The key opens Docker on every server, so treat the control volume as secret.
 - To update: run the install command again, or pull your chosen revision and run `sh install.sh`. Rebuilding the dashboard preserves existing database containers, volumes, and credentials. Existing databases keep automated backups off until you set a retention period. `docker compose down` in the checkout stops the dashboard; **`down -v` also deletes the control volume**.
-- Sessions are signed with the API key. To rotate it and sign everyone out, run `docker compose stop openrds`, `docker compose run --rm --no-deps --entrypoint rm openrds /var/lib/openrds/admin-token`, then `docker compose up -d`.
+- To rotate the API key, run `docker compose stop openrds`, `docker compose run --rm --no-deps --entrypoint rm openrds /var/lib/openrds/admin-token`, then `docker compose up -d`. Browsers that signed in with the old key sign in again; people who signed in with a password stay signed in. To sign everyone out, also remove `/var/lib/openrds/sessions.json` the same way.
