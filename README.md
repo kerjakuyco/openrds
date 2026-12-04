@@ -77,6 +77,10 @@ A database keeps its version until you upgrade it: **Upgrade** moves it to a new
     <td width="50%"><img src="docs/images/servers.png" alt="The Servers page: each server's status, capacity and databases, and a card to add another"><p align="center"><b>Servers</b></p></td>
     <td width="50%"><img src="docs/images/create.png" alt="The create database form with engine, version, template and a summary of the host's allocation"><p align="center"><b>Create a database</b></p></td>
   </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/audit.png" alt="The audit log: who signed in or changed what, from which address and browser, and the outcome"><p align="center"><b>Audit log</b></p></td>
+    <td width="50%"><img src="docs/images/security.png" alt="Security settings: password rules, session and idle limits, allowed addresses and audit log retention"><p align="center"><b>Security settings</b></p></td>
+  </tr>
 </table>
 
 ## Quick start
@@ -129,7 +133,7 @@ flowchart LR
     cp -. "signed copies" .-> s3[("S3-compatible<br/>storage")]
 ```
 
-- **One control plane.** A single Go binary serves the console and the HTTP API. It makes changes with Docker Compose and reads status and metrics from the Docker Engine API: on its own server through the Docker socket, on others as Docker over SSH with pinned host keys. Its state (accounts, database metadata, certificates, backups) lives in one Docker volume, with backup and event lists kept in memory so pages come back in milliseconds.
+- **One control plane.** A single Go binary serves the console and the HTTP API. It makes changes with Docker Compose, and reads status and metrics and runs engine commands through the Docker Engine API: on its own server through the Docker socket, on others as Docker over SSH with pinned host keys. Its state (accounts, sessions, the audit log, database metadata, certificates, backups) lives in one Docker volume, with backup and event lists kept in memory so pages come back in milliseconds.
 - **Isolated databases.** Every database is its own Compose project, with its own network, data volume and random password. Ports are published on the server's loopback interface only.
 - **Opt-in internet access.** A small gateway container forwards connections from allowed addresses only, and logs every attempt.
 - **Backups off the server.** Backups are logical dumps; for point-in-time recovery, PostgreSQL's are physical base backups with archived WAL, and MySQL's record their position in the binary logs OpenRDS copies every minute. They are stored on the server and, when you connect storage, copied to an S3-compatible bucket with signed requests.

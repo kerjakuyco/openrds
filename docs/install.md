@@ -186,7 +186,7 @@ From then on, every backup is copied to the bucket. If you ever lose the server,
 
 ## 8. Get alerts
 
-Under **Settings → Notifications**, add a channel: Slack, Discord, Telegram, a webhook or email. OpenRDS sends a test message first, then tells you when a database becomes unhealthy, crashes or runs out of memory, an operation such as a backup fails, or disk space runs low.
+Under **Settings → Notifications**, add a channel: Slack, Discord, Telegram, a webhook or email. OpenRDS sends a test message first, then tells you when a database becomes unhealthy, crashes or runs out of memory, an operation such as a backup fails, disk space runs low, or a sign-in is locked after repeated failures.
 
 ## 9. Invite your team
 
@@ -199,6 +199,8 @@ Under **Settings → Users**, click **Invite user**, choose a role and send the 
 ![Users: roles, invitations and status](images/users.png)
 
 Teammates open the link through their own SSH tunnel, like in [step 3](#3-open-the-console). Give each of them their own SSH user on the server.
+
+Under **Settings → Security**, choose how long a sign-in lasts and whether idle people are signed out. **Settings → Audit log** shows who signed in and what they changed, from which address.
 
 ## 10. (Optional) Allow connections from the internet
 
@@ -252,7 +254,7 @@ Delete your databases in the console first: each one runs on its own, so removin
 docker compose down -v
 ```
 
-**This deletes the console's data for good**, including the backups stored on the server and the keys for other servers. Copies in your bucket stay.
+**This deletes the console's data for good**, including the backups stored on the server, the audit log and the keys for other servers. Copies in your bucket stay. Export the audit log first if you need to keep it.
 
 ## Security checklist
 
@@ -260,6 +262,8 @@ docker compose down -v
 - Keep only SSH open in `ufw` and your provider's firewall.
 - Turn on automatic security updates: `sudo apt install unattended-upgrades`.
 - Give each person their own OpenRDS account and SSH user, with the smallest role that works.
+- Under **Settings → Security**, sign people out when idle, and keep the audit log as long as your policy asks.
+- Look through the **Audit log** now and then. **Check integrity** confirms no entry was changed or removed.
 - Require TLS before opening a database to the internet, and allow only the addresses that need it.
 - Connect backup storage, and try restoring a backup now and then.
 - Anyone in the server's `docker` group can control every database: treat it like root.
@@ -277,6 +281,8 @@ ssh -N -L 9090:127.0.0.1:8080 deploy@203.0.113.10
 Then open http://127.0.0.1:9090.
 
 **"permission denied" when I run `docker` myself.** Your user isn't in the `docker` group, which is fine: OpenRDS doesn't need it. Use `sudo docker …`, or add yourself with `sudo usermod -aG docker $USER` and sign in again.
+
+**I'm signed out too often.** An admin can change **Sign out after** and **Sign out when idle for** under **Settings → Security**. Sensitive actions, such as revealing a password, ask for your password again after 15 minutes either way.
 
 **I forgot the administrator password.** On the server, run this and open the link it prints, through your tunnel:
 

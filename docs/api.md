@@ -22,6 +22,7 @@ Only `name`, `engine` and `port` are required. An omitted `version` means the en
 | GET | `/servers` — every server with `reachable`, `problem`, `info` (`hostname`, `cpus`, `memoryBytes`, `dockerVersion`, `architecture`), `databases`, `allocatedMemoryMiB`, `volumeQuota`, `suggested` (where a new database goes by default) and its `privateAddress` and `publicAddress`; admins also see the SSH `address` |
 | GET | `/servers/key` — admin: the console's SSH public key and the `setup` command for a new server |
 | POST | `/servers/scan` — admin: `{"address"}` returns the server's `hostKeys` and their `fingerprints` |
+| POST | `/servers/{id}/detect` — admin: looks for the server's addresses again; returns the `private` addresses found on it and the suggested `privateAddress` and `publicAddress` |
 | POST / PUT / DELETE | `/servers`, `/servers/{id}` — admin: add a server with `{"name","address","hostKeys","privateAddress","publicAddress"}` (the `hostKeys` you confirmed), change its name and addresses, or remove one that runs no databases |
 | GET | `/engines` — engines, versions (`latest`, `stable`), the default version, suggested ports, memory minimums and adjustable parameters; `auto` on a parameter says how OpenRDS sizes it to the memory limit |
 | GET | `/host` — Docker host name, CPU count, memory capacity, engine version, `volumeQuota.state` (`supported`, `unsupported` or `unknown`) and `backupDisk` (`freeBytes`, `totalBytes`, and `reserveBytes`, the free space backups leave) and `notificationChannels` |
