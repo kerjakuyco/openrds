@@ -277,7 +277,7 @@ OpenRDS's own queries, and the container's health check, are left out of all of 
 
 ### Large installations
 
-The console stays quick with hundreds of databases and thousands of backups. It keeps the backup library and the event history in memory, reading a backup's details again only when it changes, and cuts pages of backups and events on the server, so a refresh every 15 seconds carries counts and the latest events rather than every row. It reads its own server's containers and capacity straight from the Docker Engine API. Pages and scripts are compressed, and the browser keeps them until a new version ships; replies larger than about 1.4 KB are compressed too, which helps over a slow SSH tunnel.
+The console stays quick with hundreds of databases and thousands of backups. It keeps the backup library and the event history in memory, reading a backup's details again only when it changes, and cuts pages of backups and events on the server, so a refresh every 15 seconds carries counts and the latest events rather than every row. It reads its own server's containers and capacity straight from the Docker Engine API, and runs its engine readings and Performance queries there too, rather than starting a `docker` process for each database every interval. The audit log keeps its newest 20,000 entries in memory, so its pages and filters answer in milliseconds. Pages and scripts are compressed, and the browser keeps them until a new version ships; replies larger than about 1.4 KB are compressed too, which helps over a slow SSH tunnel.
 
 ### Navigation
 

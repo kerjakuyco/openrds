@@ -68,9 +68,14 @@ SELECT 'active', COUNT(*) FROM information_schema.PROCESSLIST
 `
 
 // Run the engine's client in a container with input on stdin, so passwords
-// and SQL stay off command lines.
+// and SQL stay off command lines. On the console's own server this goes
+// through the Engine API instead of starting a docker process.
 func (m *manager) engineClient(ctx context.Context, r record, container, script, input string) (string, error) {
 	var out bytes.Buffer
+	if runner, ok := m.localExec(r.Server); ok {
+		err := runner.exec(ctx, container, []string{"sh", "-ec", script}, strings.NewReader(input), &out)
+		return out.String(), err
+	}
 	err := m.on(r).run(ctx, nil, strings.NewReader(input), &out, "exec", "-i", container, "sh", "-ec", script)
 	return out.String(), err
 }

@@ -240,3 +240,79 @@ func TestSecurityEventsAreAlerted(t *testing.T) {
 		t.Fatalf("the change is described: %v", rc.last())
 	}
 }
+
+func TestAuditMemoryKeepsTheNewestEntries(t *testing.T) {
+	m := testManager(t, newFakeDocker().run)
+	m.audit.memory = 5
+	people := []string{"ada", "bob", "cy", "dee"}
+	for i := range 12 {
+		m.audit.add(auditEntry{Actor: people[i%4], Action: fmt.Sprintf("Step %d", i), Result: "success", Target: "Orders-DB"})
+	}
+	p := m.audit.query(auditQuery{page: page{limit: 3}})
+	if p.Count != 5 || p.Total != 5 || len(p.Items) != 3 || p.Items[0].Action != "Step 11" || p.Items[2].Action != "Step 9" {
+		t.Fatalf("the newest five, newest first: %+v", p)
+	}
+	if next := m.audit.query(auditQuery{page: page{limit: 3, offset: 3}}); len(next.Items) != 2 || next.Items[1].Action != "Step 7" {
+		t.Fatalf("the second page: %+v", next.Items)
+	}
+	// Steps 7–11 were by dee, ada, bob, cy and dee: everyone is still there.
+	if strings.Join(p.Actors, ",") != "ada,bob,cy,dee" {
+		t.Fatalf("people: %v", p.Actors)
+	}
+	m.audit.add(auditEntry{Actor: "eve", Action: "Step 12", Result: "failure"})
+	m.audit.add(auditEntry{Actor: "eve", Action: "Step 13", Result: "failure"})
+	if p := m.audit.query(auditQuery{page: page{limit: 50}}); strings.Join(p.Actors, ",") != "bob,cy,dee,eve" {
+		t.Fatalf("ada's last entry left memory: %v", p.Actors)
+	}
+	// Words match in any field and any case, in any order.
+	for query, want := range map[string]int{"orders-db step": 3, "STEP 1": 4, "eve": 2, "Orders dee": 1, "nobody": 0, "çà": 0} {
+		if got := m.audit.query(auditQuery{page: page{limit: 50}, words: strings.Fields(strings.ToLower(query))}).Total; got != want {
+			t.Errorf("%q: %d matches, want %d", query, got, want)
+		}
+	}
+	if got := m.audit.query(auditQuery{page: page{limit: 50}, result: "failure", actor: "eve"}).Total; got != 2 {
+		t.Errorf("by outcome and person: %d", got)
+	}
+	// After a restart, memory holds the newest five again.
+	again := newAuditLog(filepath.Join(m.dir, "audit"), func() int { return 365 })
+	again.memory = 5
+	if p := again.query(auditQuery{page: page{limit: 50}}); p.Count != 5 || p.Items[0].Action != "Step 13" || p.Items[4].Action != "Step 9" {
+		t.Fatalf("after a restart: %+v", p.Items)
+	}
+}
+
+func BenchmarkAuditQuery(b *testing.B) {
+	l := newAuditLog(b.TempDir(), func() int { return 365 })
+	for i := range auditMemory {
+		l.recent.push(auditEntry{At: time.Now(), Actor: fmt.Sprintf("person%d", i%40), Action: "Modify database", Target: fmt.Sprintf("orders-%d", i),
+			Result: "success", IP: "203.0.113.7", Via: "console", Request: "POST /api/instances/orders/modify", Detail: "Memory: 1 GiB → 2 GiB"}, l.memory)
+	}
+	l.loaded = true
+	l.recount()
+	for _, c := range []struct {
+		name string
+		q    auditQuery
+	}{
+		{"first page", auditQuery{page: page{limit: 50}}},
+		{"search", auditQuery{page: page{limit: 50}, words: []string{"orders-1999"}}},
+		{"person", auditQuery{page: page{limit: 50}, actor: "person7"}},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				l.query(c.q)
+			}
+		})
+	}
+	b.Run("add", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			l.mu.Lock()
+			if old, full := l.recent.push(auditEntry{Actor: "ada", Action: "Sign in"}, l.memory); full {
+				l.countActor(old.Actor, -1)
+			}
+			l.countActor("ada", 1)
+			l.mu.Unlock()
+		}
+	})
+}

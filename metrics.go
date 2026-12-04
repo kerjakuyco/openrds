@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,7 +90,10 @@ type statsReader interface {
 
 // The Docker CLI rounds stats to three significant digits, which turns
 // long-running byte counters into coarse steps, so history reads the Engine API.
-type engineAPI struct{ client *http.Client }
+type engineAPI struct {
+	client *http.Client
+	dial   func(context.Context) (net.Conn, error) // a connection of its own, for exec; nil on other servers
+}
 
 func dockerEngine() (statsReader, error) {
 	socket := "/var/run/docker.sock"
@@ -102,12 +107,174 @@ func dockerEngine() (statsReader, error) {
 	if _, err := os.Stat(socket); err != nil {
 		return nil, fmt.Errorf("metric history needs the Docker socket at %s", socket)
 	}
-	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+	dial := func(ctx context.Context) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", socket)
 	}
-	transport := &http.Transport{DialContext: dial, MaxIdleConns: 2, IdleConnTimeout: time.Minute}
-	return engineAPI{&http.Client{Timeout: 20 * time.Second, Transport: transport}}, nil
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
+		MaxIdleConns: 4, IdleConnTimeout: time.Minute}
+	return engineAPI{client: &http.Client{Timeout: 20 * time.Second, Transport: transport}, dial: dial}, nil
+}
+
+// A request to the Engine API without a stream; its JSON answer goes to out.
+func (e engineAPI) call(ctx context.Context, method, path string, body []byte, out any) error {
+	var in io.Reader
+	if body != nil {
+		in = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+path, in)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode >= 300 {
+		var problem struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(data, &problem) == nil && problem.Message != "" {
+			return fmt.Errorf("docker: %s", problem.Message)
+		}
+		return fmt.Errorf("docker: HTTP %d from %s", resp.StatusCode, path)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(data, out)
+}
+
+var execIDPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+// exec runs a command in a container as "docker exec -i" does, through the
+// Engine API: engine readings run one in every database each interval, and
+// a docker process for each would cost more than the reading itself.
+func (e engineAPI) exec(ctx context.Context, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+	if e.dial == nil {
+		return errors.New("running commands through the Engine API needs the local Docker socket")
+	}
+	spec, err := json.Marshal(map[string]any{"Cmd": cmd, "AttachStdin": true, "AttachStdout": true, "AttachStderr": true})
+	if err != nil {
+		return err
+	}
+	var created struct {
+		ID string `json:"Id"`
+	}
+	if err := e.call(ctx, "POST", "/containers/"+url.PathEscape(container)+"/exec", spec, &created); err != nil {
+		return err
+	}
+	if !execIDPattern.MatchString(created.ID) {
+		return fmt.Errorf("docker: unexpected exec ID %q", created.ID)
+	}
+	conn, err := e.dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
+	failed := func(err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	const start = `{"Detach":false,"Tty":false}`
+	if _, err := fmt.Fprintf(conn, "POST /exec/%s/start HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\n"+
+		"Connection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: %d\r\n\r\n%s", created.ID, len(start), start); err != nil {
+		return failed(err)
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		return failed(err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols && resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		return fmt.Errorf("docker: starting the command: HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	// The connection now carries the input one way, then a half-close for
+	// its end, and the output the other way in frames.
+	go func() {
+		if stdin != nil {
+			io.Copy(conn, stdin)
+		}
+		if c, ok := conn.(interface{ CloseWrite() error }); ok {
+			c.CloseWrite()
+		}
+	}()
+	stderr := tailBuffer{limit: 2048}
+	if err := demux(br, stdout, &stderr); err != nil {
+		return failed(err)
+	}
+	var state struct {
+		ExitCode int
+		Running  bool
+	}
+	for range 50 { // the output can end a moment before Docker records the exit
+		if err := e.call(ctx, "GET", "/exec/"+created.ID+"/json", nil, &state); err != nil || !state.Running {
+			if err != nil {
+				return failed(err)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if state.ExitCode != 0 {
+		text := strings.TrimSpace(string(stderr.data))
+		if text == "" {
+			text = fmt.Sprintf("the command exited with status %d", state.ExitCode)
+		}
+		return fmt.Errorf("docker: %s", text)
+	}
+	return nil
+}
+
+// Without a terminal, Docker sends a command's output in frames: a byte for
+// the stream (1 stdout, 2 stderr), three zeros, the length, then the bytes.
+func demux(r io.Reader, stdout, stderr io.Writer) error {
+	var header [8]byte
+	for {
+		if _, err := io.ReadFull(r, header[:]); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		var to io.Writer = io.Discard
+		switch header[0] {
+		case 1:
+			to = stdout
+		case 2:
+			to = stderr
+		}
+		if _, err := io.CopyN(to, r, int64(binary.BigEndian.Uint32(header[4:]))); err != nil {
+			return err
+		}
+	}
+}
+
+// The console's own server runs commands through the Engine API.
+type commandRunner interface {
+	exec(ctx context.Context, container string, cmd []string, stdin io.Reader, stdout io.Writer) error
+}
+
+func (m *manager) localExec(server string) (commandRunner, bool) {
+	runner, ok := m.engine.(engineAPI)
+	return runner, ok && runner.dial != nil && (server == "" || server == localServer)
 }
 
 // A container as docker ps lists it.

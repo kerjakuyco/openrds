@@ -170,16 +170,26 @@ func (m *manager) serverList() []server {
 	return out
 }
 
+// One server, without copying and sorting the whole list: lists of
+// databases look up each one's server.
 func (m *manager) server(id string) (server, bool) {
 	if id == "" {
 		id = localServer
 	}
-	for _, s := range m.serverList() {
-		if s.ID == id {
-			return s, true
-		}
+	m.servers.mu.Lock()
+	defer m.servers.mu.Unlock()
+	m.loadServers()
+	s, ok := m.servers.list[id]
+	if id != localServer {
+		return s, ok
 	}
-	return server{}, false
+	if !ok {
+		s = server{ID: localServer}
+	}
+	if s.Name == "" {
+		s.Name = "This server"
+	}
+	return s, true
 }
 
 func (m *manager) saveServer(s server) error {
@@ -935,7 +945,7 @@ func (m *manager) statsFor(id string) statsReader {
 	}
 	dial := func(context.Context, string, string) (net.Conn, error) { return dialStdio(env) }
 	transport := &http.Transport{DialContext: dial, MaxIdleConns: 2, IdleConnTimeout: time.Minute}
-	e = engineAPI{&http.Client{Timeout: 20 * time.Second, Transport: transport}}
+	e = engineAPI{client: &http.Client{Timeout: 20 * time.Second, Transport: transport}}
 	m.servers.mu.Lock()
 	defer m.servers.mu.Unlock()
 	if m.servers.engines == nil {

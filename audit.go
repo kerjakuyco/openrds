@@ -33,6 +33,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -63,16 +64,94 @@ type auditLog struct {
 	mu        sync.Mutex
 	dir       string
 	loaded    bool
-	recent    []auditEntry // oldest first, at most auditMemory
-	last      string       // hash of the last line written
-	pruned    time.Time    // when old months were last checked
+	recent    auditRing      // the newest entries, at most memory
+	memory    int            // how many entries to keep in memory
+	actors    map[string]int // entries per person in recent
+	names     []string       // the people in actors, sorted; nil until asked for again
+	last      string         // hash of the last line written
+	pruned    time.Time      // when old months were last checked
 	limited   map[string]time.Time
 	now       func() time.Time
 	retention func() int // days
 }
 
 func newAuditLog(dir string, retention func() int) *auditLog {
-	return &auditLog{dir: dir, now: time.Now, retention: retention, limited: map[string]time.Time{}}
+	return &auditLog{dir: dir, now: time.Now, retention: retention, memory: auditMemory,
+		actors: map[string]int{}, limited: map[string]time.Time{}}
+}
+
+// The newest entries, oldest first. Once full it is a ring: a new entry
+// takes the place of the oldest, so adding one costs the same at any size.
+type auditRing struct {
+	items []auditEntry
+	head  int // the oldest entry; 0 until the ring is full
+}
+
+func (r *auditRing) len() int { return len(r.items) }
+
+// The i-th entry, counting from the oldest.
+func (r *auditRing) at(i int) *auditEntry { return &r.items[(r.head+i)%len(r.items)] }
+
+// Add an entry, and return the one it pushed out when the ring was full.
+func (r *auditRing) push(e auditEntry, size int) (auditEntry, bool) {
+	if len(r.items) < size {
+		r.items = append(r.items, e)
+		return auditEntry{}, false
+	}
+	old := r.items[r.head]
+	r.items[r.head] = e
+	r.head = (r.head + 1) % len(r.items)
+	return old, true
+}
+
+// Keep only the entries keep accepts, in order.
+func (r *auditRing) filter(keep func(*auditEntry) bool) {
+	var kept []auditEntry
+	for i := range r.len() {
+		if e := r.at(i); keep(e) {
+			kept = append(kept, *e)
+		}
+	}
+	r.items, r.head = kept, 0
+}
+
+// Callers hold mu.
+func (l *auditLog) countActor(name string, delta int) {
+	if name == "" {
+		return
+	}
+	before := l.actors[name]
+	switch after := before + delta; {
+	case after <= 0:
+		delete(l.actors, name)
+		l.names = nil
+	default:
+		l.actors[name] = after
+		if before == 0 {
+			l.names = nil
+		}
+	}
+}
+
+// Callers hold mu.
+func (l *auditLog) recount() {
+	l.actors, l.names = map[string]int{}, nil
+	for i := range l.recent.len() {
+		l.countActor(l.recent.at(i).Actor, 1)
+	}
+}
+
+// The people in the log, sorted. The slice is shared: don't change it.
+// Callers hold mu.
+func (l *auditLog) actorNames() []string {
+	if l.names == nil {
+		l.names = make([]string, 0, len(l.actors))
+		for name := range l.actors {
+			l.names = append(l.names, name)
+		}
+		slices.Sort(l.names)
+	}
+	return l.names
 }
 
 func lineHash(line []byte) string {
@@ -137,7 +216,7 @@ func (l *auditLog) load() {
 	}
 	var chunks [][]auditEntry
 	total := 0
-	for i := len(names) - 1; i >= 0 && total < auditMemory; i-- {
+	for i := len(names) - 1; i >= 0 && total < l.memory; i-- {
 		var chunk []auditEntry
 		var last []byte
 		err := scanAudit(filepath.Join(l.dir, names[i]), func(line []byte, e auditEntry, ok bool) bool {
@@ -156,12 +235,15 @@ func (l *auditLog) load() {
 		chunks = append(chunks, chunk)
 		total += len(chunk)
 	}
+	var recent []auditEntry
 	for i := len(chunks) - 1; i >= 0; i-- {
-		l.recent = append(l.recent, chunks[i]...)
+		recent = append(recent, chunks[i]...)
 	}
-	if extra := len(l.recent) - auditMemory; extra > 0 {
-		l.recent = slices.Delete(l.recent, 0, extra)
+	if extra := len(recent) - l.memory; extra > 0 {
+		recent = recent[extra:]
 	}
+	l.recent = auditRing{items: slices.Clip(recent)}
+	l.recount()
 }
 
 // Write an entry. A failure to write is logged, never returned: the action
@@ -194,10 +276,10 @@ func (l *auditLog) add(e auditEntry) {
 		return
 	}
 	l.last = lineHash(line)
-	l.recent = append(l.recent, e)
-	if len(l.recent) > auditMemory {
-		l.recent = slices.Delete(l.recent, 0, len(l.recent)-auditMemory)
+	if old, full := l.recent.push(e, l.memory); full {
+		l.countActor(old.Actor, -1)
 	}
+	l.countActor(e.Actor, 1)
 	if now.Sub(l.pruned) >= time.Hour {
 		l.prune(now)
 	}
@@ -254,24 +336,28 @@ func (l *auditLog) prune(now time.Time) {
 		kept = kept[1:]
 	}
 	// Memory keeps what the files keep: whole months.
-	if len(kept) == 0 {
-		l.recent = nil
-		return
+	first := time.Time{}
+	if len(kept) > 0 {
+		first, _ = time.Parse("2006-01.jsonl", kept[0])
 	}
-	first, _ := time.Parse("2006-01.jsonl", kept[0])
-	i := 0
-	for i < len(l.recent) && l.recent[i].At.Before(first) {
-		i++
+	if l.recent.len() > 0 && (len(kept) == 0 || l.recent.at(0).At.Before(first)) {
+		l.recent.filter(func(e *auditEntry) bool { return len(kept) > 0 && !e.At.Before(first) })
+		l.recount()
 	}
-	l.recent = slices.Delete(l.recent, 0, i)
 }
 
 // ---------- reading
 
 type auditQuery struct {
 	page
-	actor, result, text string
-	since, until        time.Time
+	actor, result string
+	words         []string // each must appear in the entry, in any case
+	since, until  time.Time
+}
+
+// Whether a query lets every entry through.
+func (q auditQuery) all() bool {
+	return q.actor == "" && q.result == "" && len(q.words) == 0 && q.since.IsZero() && q.until.IsZero()
 }
 
 type auditPage struct {
@@ -286,7 +372,7 @@ type auditPage struct {
 }
 
 func readAuditQuery(q url.Values) (auditQuery, error) {
-	aq := auditQuery{page: page{limit: defaultPageSize}, actor: q.Get("actor"), result: q.Get("result"), text: strings.ToLower(strings.TrimSpace(q.Get("q")))}
+	aq := auditQuery{page: page{limit: defaultPageSize}, actor: q.Get("actor"), result: q.Get("result"), words: strings.Fields(strings.ToLower(q.Get("q")))}
 	if q.Has("limit") || q.Has("offset") {
 		p, _, err := readPage(q)
 		if err != nil {
@@ -309,45 +395,70 @@ func readAuditQuery(q url.Values) (auditQuery, error) {
 	return aq, nil
 }
 
-func (e auditEntry) matches(q auditQuery) bool {
+func (e *auditEntry) matches(q auditQuery) bool {
 	switch {
 	case q.actor != "" && e.Actor != q.actor && e.ActorID != q.actor,
 		q.result != "" && e.Result != q.result,
 		!q.since.IsZero() && e.At.Before(q.since),
 		!q.until.IsZero() && !e.At.Before(q.until):
 		return false
-	case q.text == "":
+	}
+	for _, word := range q.words {
+		if !containsFold(e.Action, word) && !containsFold(e.Target, word) && !containsFold(e.Detail, word) && !containsFold(e.Actor, word) &&
+			!containsFold(e.IP, word) && !containsFold(e.Request, word) && !containsFold(e.Via, word) {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether s contains word, ignoring case; word is in lower case. Searching
+// for an ASCII word, as nearly every search is, allocates nothing.
+func containsFold(s, word string) bool {
+	if word == "" {
 		return true
 	}
-	return strings.Contains(strings.ToLower(strings.Join([]string{e.Action, e.Target, e.Detail, e.Actor, e.IP, e.Request, e.Via}, " ")), q.text)
+	for i := range len(word) {
+		if word[i] >= utf8.RuneSelf {
+			return strings.Contains(strings.ToLower(s), word)
+		}
+	}
+	for i := 0; i+len(word) <= len(s); i++ {
+		if c := s[i]; (c == word[0] || c+'a'-'A' == word[0] && 'A' <= c && c <= 'Z') && strings.EqualFold(s[i:i+len(word)], word) {
+			return true
+		}
+	}
+	return false
 }
 
 // A page of the newest entries that match, newest first.
 func (l *auditLog) query(q auditQuery) auditPage {
+	retention := l.retention()
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.load()
-	recent := l.recent
-	l.mu.Unlock()
-	p := auditPage{Items: []auditEntry{}, Count: len(recent), Offset: q.offset, Limit: q.limit, Actors: []string{}, Retention: l.retention()}
-	seen := map[string]bool{}
-	for i := len(recent) - 1; i >= 0; i-- {
-		e := recent[i]
-		if e.Actor != "" && !seen[e.Actor] {
-			seen[e.Actor] = true
-			p.Actors = append(p.Actors, e.Actor)
+	n := l.recent.len()
+	p := auditPage{Items: []auditEntry{}, Count: n, Offset: q.offset, Limit: q.limit, Actors: l.actorNames(), Retention: retention}
+	if n > 0 {
+		oldest := l.recent.at(0).At
+		p.Oldest = &oldest
+	}
+	if q.all() { // the page is a slice of the newest entries
+		p.Total = n
+		for i := n - 1 - q.offset; i >= 0 && len(p.Items) < q.limit; i-- {
+			p.Items = append(p.Items, *l.recent.at(i))
 		}
+		return p
+	}
+	for i := n - 1; i >= 0; i-- {
+		e := l.recent.at(i)
 		if !e.matches(q) {
 			continue
 		}
 		if p.Total >= q.offset && p.Total < q.offset+q.limit {
-			p.Items = append(p.Items, e)
+			p.Items = append(p.Items, *e)
 		}
 		p.Total++
-	}
-	slices.Sort(p.Actors)
-	if len(recent) > 0 {
-		oldest := recent[0].At
-		p.Oldest = &oldest
 	}
 	return p
 }

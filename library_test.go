@@ -396,7 +396,7 @@ func TestTheEngineAPIAnswersLikeTheCLI(t *testing.T) {
 		cli++
 		return nil
 	})
-	m.engine = engineAPI{&http.Client{Transport: &http.Transport{DialContext: dial}}}
+	m.engine = engineAPI{client: &http.Client{Transport: &http.Transport{DialContext: dial}}}
 	states, err := m.states(t.Context())
 	if err != nil || states["openrds-db-orders"] != "running" || states["openrds-db-carts"] != "stopped" {
 		t.Fatalf("states: %v %v", states, err)
