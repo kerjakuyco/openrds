@@ -76,7 +76,7 @@ export function securityView() {
     const proxies = h("input", { type: "text", value: s.trustedProxies.join(", "), placeholder: "172.17.0.1", spellcheck: "false", autocomplete: "off" });
     const you = view.you?.ip ? `You connect from ${view.you.ip}${view.you.remote ? `, through ${view.you.remote}` : ""}.` : "";
     const access = formPanel("Console access", "Who can open OpenRDS.", [
-      h("div", null, h("span", { class: "field-label" }, "Allowed addresses ",
+      h("div", { class: "field" }, h("span", { class: "field-label" }, "Allowed addresses ",
         help("Empty allows everyone. The server itself is always allowed, so the command line works.", "About allowed addresses")),
       allow.el, you && h("p", { class: "hint" }, you)),
       field("Trusted proxies", proxies, { optional: true, hint: "Separate with commas.",

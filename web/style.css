@@ -412,7 +412,7 @@ dialog::backdrop { background: var(--scrim) }
 .cap-row .meter { grid-column: 1 / -1; width: 100%; height: 8px }
 .field { display: grid; gap: 6px; min-width: 0 }
 .field input, .field select { width: 100% }
-.field .hint { font-size: 12px; color: var(--muted) }
+.hint, .field .hint { font-size: 12px; color: var(--muted) }
 .field-error { font-size: 12px; color: var(--critical); font-weight: 600 }
 .optional { font-weight: 400; color: var(--muted) }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px }
