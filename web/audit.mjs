@@ -26,6 +26,8 @@ const outcome = (result) => {
   const [tone, symbol, label] = OUTCOME[result] || ["neutral", "info", result];
   return h("span", { class: `status ${tone}` }, icon(symbol), label);
 };
+// A request path may wrap before a slash rather than in the middle of a word.
+const pathBreaks = (path) => path.split(/(?=\/)/).flatMap((part, i) => i ? [h("wbr"), part] : [part]);
 const options = (list, value) => list.map(([v, label]) => h("option", { value: v, selected: v === value }, label));
 // The period slides: "last 7 days" counts back from each read.
 const filters = () => ({ actor: ui.actor, result: ui.result, q: ui.q,
@@ -125,12 +127,12 @@ export function auditView() {
       { key: "actor", label: "Person", value: e => h("div", { class: "stack" },
         e.actor ? h("span", null, e.actor) : h("span", { class: "muted" }, "Not signed in"),
         h("small", null, [e.via, ROLES[e.role]?.label].filter(Boolean).join(" · "))) },
-      { key: "action", label: "Action", value: e => h("div", { class: "stack" }, h("strong", null, e.action), e.target ? h("small", null, e.target) : null) },
+      { key: "action", label: "Action", cls: "shrink", value: e => h("div", { class: "stack" }, h("strong", null, e.action), e.target ? h("small", null, e.target) : null) },
       { key: "result", label: "Outcome", value: e => outcome(e.result) },
       { key: "from", label: "From", value: e => h("div", { class: "stack" }, h("span", null, e.ip || "—"),
         e.userAgent ? h("small", { title: e.userAgent }, deviceOf(e.userAgent)) : null) },
       { key: "detail", label: "Detail", cls: "wrap", value: e => e.detail || e.request ? h("div", { class: "stack" },
-        e.detail ? h("span", null, e.detail) : null, e.request ? h("small", null, h("code", null, e.request)) : null) : h("span", { class: "muted" }, "—") },
+        e.detail ? h("span", null, e.detail) : null, e.request ? h("small", null, h("code", null, pathBreaks(e.request))) : null) : h("span", { class: "muted" }, "—") },
     ] }) : empty("list", page.count ? "No matching entries" : "Nothing recorded yet", page.count ? "Try another filter." : "Sign-ins and changes show up here."));
     pages.replaceChildren(serverPager(page, PAGE, (offset) => { ui.offset = offset; load(); list.scrollIntoView({ block: "nearest" }); }, "Audit log pages"));
     note.hidden = page.count < 20000;

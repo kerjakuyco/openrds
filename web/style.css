@@ -310,6 +310,7 @@ tbody tr:last-child td { border-bottom: 0 }
 tbody tr:hover td { background: var(--surface-2) }
 tbody tr.selected td { background: var(--accent-soft) }
 td.wrap { white-space: normal; min-width: 220px; max-width: 520px }
+td.shrink { white-space: normal }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums }
 td.select, th.select { width: 36px; padding-right: 0 }
 .sort-btn { display: inline-flex; align-items: center; gap: 4px; font-weight: 650; color: inherit }
@@ -1336,6 +1337,8 @@ dialog.modal.confirm-dialog { width: min(440px, calc(100% - 24px)) }
 .table-note { margin: 0; padding: 10px 20px 14px; border-top: 1px solid var(--line) }
 .note-line { display: flex; align-items: flex-start; gap: 8px; margin: 0 }
 .note-line .icon { width: 16px; height: 16px; margin-top: 2px; color: var(--muted) }
+/* Beside the settings menu the audit log has less room: its values wrap, request paths too. */
+#audit-list td.wrap { min-width: 9rem; overflow-wrap: anywhere }
 
 /* ---------- settings: a menu of the sections beside each section's page */
 .settings-page { container-type: inline-size }
