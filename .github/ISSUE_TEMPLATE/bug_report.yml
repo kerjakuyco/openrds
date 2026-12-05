@@ -29,7 +29,7 @@ body:
     id: version
     attributes:
       label: OpenRDS version
-      description: The commit you run. In your OpenRDS folder, run `git rev-parse --short HEAD`.
+      description: The version under **Settings → Updates**, or the output of `docker compose exec openrds openrds version` in your OpenRDS folder.
       placeholder: c918a2a
     validations:
       required: true
@@ -38,7 +38,7 @@ body:
     attributes:
       label: Server and Docker
       description: Your OS, and the output of `docker version --format '{{.Server.Version}}'`.
-      placeholder: Ubuntu 24.04, Docker 29.0.1
+      placeholder: Ubuntu 26.04 LTS, Docker 29.10.1
     validations:
       required: true
   - type: dropdown

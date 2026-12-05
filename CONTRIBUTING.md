@@ -6,7 +6,7 @@ Everyone taking part is expected to follow our [Code of Conduct](CODE_OF_CONDUCT
 
 ## Ways to contribute
 
-- **Report a bug.** [Open a bug report](https://github.com/kerjakuyco/openrds/issues/new?template=bug_report.yml) with the steps to reproduce it, your OpenRDS commit, OS and Docker version.
+- **Report a bug.** [Open a bug report](https://github.com/kerjakuyco/openrds/issues/new?template=bug_report.yml) with the steps to reproduce it, your OpenRDS version, OS and Docker version.
 - **Suggest a feature.** [Open a feature request](https://github.com/kerjakuyco/openrds/issues/new?template=feature_request.yml) that describes the problem you want solved.
 - **Improve the docs.** Fix anything unclear in the [README](README.md) or the guides in [docs/](docs/).
 - **Send a pull request.** Small fixes can go straight to a pull request. For a larger change, open an issue first so we can agree on the approach before you spend time on it.
@@ -31,7 +31,7 @@ go run .
 
 The console opens at http://127.0.0.1:8080. Local state defaults to `.openrds/` and the listener to `127.0.0.1:8080`; override them with `OPENRDS_DATA_DIR` and `OPENRDS_LISTEN`. Database operations use the Docker CLI, daemon and Compose plugin. Metric history needs a unix Docker socket (`/var/run/docker.sock`, or `DOCKER_HOST=unix://…`), which also runs engine commands through the Engine API; elsewhere the Monitoring tab shows live readings instead, and engine commands go through `docker exec`.
 
-To run the packaged version as users do, run `sh install.sh` from your clone. It builds the image and starts it with Docker Compose.
+To run the packaged version as users do, run `sh install.sh` from your clone. It builds the image, passing the commit as the `OPENRDS_REVISION` build argument so the console knows its version, and starts it with Docker Compose. Updates from the console work from such a clone too, as long as it follows a branch and has no uncommitted changes. To try one without touching your clone, install a second copy with `COMPOSE_PROJECT_NAME=openrds-try OPENRDS_PORT=18090 sh install.sh` from another clone whose `origin` you can push to.
 
 The console is plain HTML, CSS and JavaScript modules embedded in the binary, so there is no frontend build step: restart `go run .` to see your changes.
 
@@ -39,11 +39,12 @@ The console is plain HTML, CSS and JavaScript modules embedded in the binary, so
 
 | Path | What it does |
 | --- | --- |
-| `main.go`, `cli.go` | Startup, configuration and the `openrds` maintenance commands (`api-key`, `reset-password`, `gateway`) |
+| `main.go`, `cli.go` | Startup, configuration and the `openrds` maintenance commands (`api-key`, `reset-password`, `version`, `gateway`, `update-run`) |
 | `api.go`, `auth.go` | HTTP routes, roles, sign-in and asking for the password again before sensitive actions |
 | `sessions.go` | Server-side sessions: their limits, idle sign-out, devices and signing out |
 | `policy.go`, `web/policies.mjs` | Security settings: password rules, session limits, the console allowlist and trusted proxies |
 | `audit.go`, `web/audit.mjs` | The audit log: monthly files in a hash chain, the newest entries in memory, search, export and the integrity check |
+| `update.go`, `web/updates.mjs` | Updates from the console: checking the branch with git, and the short-lived updater container that pulls, rebuilds, restarts and rolls back |
 | `serve.go` | Responses on the wire: compressed, revalidated console files and compressed JSON |
 | `library.go` | The backup library and event history in memory, and pages of them with filters and sorting |
 | `users.go`, `users_api.go` | Accounts, invitations and password hashing |
@@ -65,6 +66,8 @@ The console is plain HTML, CSS and JavaScript modules embedded in the binary, so
 | `metrics.go`, `insights.go`, `activity.go` | Monitoring history, the Docker Engine API client that runs engine commands, engine readings and Performance insights, and the event log |
 | `notify.go` | Notifications: health and disk checks, and messages to Slack, Discord, Telegram, webhooks and email |
 | `web/` | The console: HTML, CSS and JavaScript modules |
+| `web/nav.mjs`, `web/settings-hub.mjs` | The sidebar, and the Settings page with its menu of sections under `#/settings/…` |
+| `web/icons.svg` | The icon sprite, with the engine logos (their sources are in [NOTICE](NOTICE)) |
 | `web/fonts/` | Source Sans 3 and IBM Plex Mono (Latin subsets), self-hosted, with their SIL Open Font License texts |
 | `scripts/` | End-to-end checks against a real Docker installation |
 | `docs/` | Install guide, user guide and API reference |
@@ -94,15 +97,16 @@ npm install --prefix /tmp/openrds-ui playwright-core
 NODE_PATH=/tmp/openrds-ui/node_modules node scripts/ui-smoke.cjs
 ```
 
-`scripts/smoke.py` exercises PostgreSQL, MySQL and Valkey against real Docker: accounts and roles, sessions, asking for the password again and the audit log; database users, password changes, required TLS and the firewall gateway; parameters, a deferred change applied by reboot, metric history, backups, deletion protection and a final snapshot restored into a new database; a snapshot of each engine's oldest version restored into its latest; MySQL point-in-time recovery; backup storage against a signature-checking S3 gateway, including an import and restore after losing the local copy; and a second server reached over SSH (a privileged Docker-in-Docker container), with a database there on its private address, a snapshot restored onto this server, a read replica on a second test server, a move between them, and a server going away and coming back.
+`scripts/smoke.py` exercises PostgreSQL, MySQL and Valkey against real Docker: accounts and roles, sessions, asking for the password again and the audit log; the version the console was built from and a check for new ones; database users, password changes, required TLS and the firewall gateway; parameters, a deferred change applied by reboot, metric history, backups, deletion protection and a final snapshot restored into a new database; a snapshot of each engine's oldest version restored into its latest; MySQL point-in-time recovery; backup storage against a signature-checking S3 gateway, including an import and restore after losing the local copy; and a second server reached over SSH (a privileged Docker-in-Docker container), with a database there on its private address, a snapshot restored onto this server, a read replica on a second test server, a move between them, and a server going away and coming back.
 
-`scripts/ui-smoke.cjs` drives Chrome on desktop and mobile: first-run setup, creating a database from the dashboard, every tab, settings changed in place, a snapshot, modify and reboot, backup storage, the restore form, events and themes, security settings and the audit log, and a viewer who accepts an invitation in a second browser. On a fresh installation it creates the first administrator account; with accounts already there, it signs in through an invitation made with the API key. CI runs it after `scripts/smoke.py` on the same installation.
+`scripts/ui-smoke.cjs` drives Chrome on desktop and mobile: first-run setup, creating a database from the dashboard, every tab, settings changed in place, a snapshot, modify and reboot, backup storage, the restore form, events and themes, the settings menu and old addresses that lead into it, security settings, the audit log and the Updates page, and a viewer who accepts an invitation in a second browser and sees only the settings meant for them. On a fresh installation it creates the first administrator account; with accounts already there, it signs in through an invitation made with the API key. CI runs it after `scripts/smoke.py` on the same installation.
 
 ## Guidelines
 
 - **Dependencies.** Keep the server on the Go standard library, and the console as plain HTML, CSS and JavaScript modules.
 - **Content Security Policy.** The console runs under a strict policy: no inline scripts or styles and no `innerHTML`. Build elements with the `h()` helper in `web/lib.mjs`.
 - **Fonts.** The console serves its own fonts, since the policy allows nothing from other origins. Use only fonts under a free licence such as the SIL Open Font License, and keep the licence text next to the files in `web/fonts/`.
+- **Logos.** Engine logos are one-colour symbols in `web/icons.svg`, shown with `engineLogo()` from `web/lib.mjs`. A new engine's logo needs a drawing you may redistribute: record where it comes from, and its licence, in [NOTICE](NOTICE).
 - **Secrets.** Never return secrets in inventory responses, never log them, and keep passwords off command lines (send them on stdin).
 - **Tests.** Add or update tests with your change. Go tests live next to the code (`*_test.go`); end-to-end behavior belongs in `scripts/`.
 - **Wording.** Write user-facing text in short, plain sentences. Put longer explanations in a help toggle or the docs, not on the page.

@@ -4,7 +4,7 @@ OpenRDS manages databases and their credentials, so we take security reports ser
 
 ## Supported versions
 
-Security fixes go into the `main` branch. Update by running the install command again, or `sh install.sh` in your copy; your databases, backups and accounts are kept.
+Security fixes go into the `main` branch, and OpenRDS is supported on Ubuntu 26.04 LTS. Update with **Update now** under **Settings → Updates** in the console, by running the install command again, or with `sh install.sh` in your copy; your databases, backups and accounts are kept.
 
 ## Reporting a vulnerability
 

@@ -6,7 +6,7 @@
 
 **Self-hosted managed databases for your own server.**
 
-Run PostgreSQL, MySQL and Valkey on one Linux VPS with automated backups, S3 backup copies,<br>
+Run PostgreSQL, MySQL and Valkey on one Ubuntu VPS with automated backups, S3 backup copies,<br>
 monitoring, TLS and an RDS-style console. No cloud bill.
 
 [![Checks](https://github.com/kerjakuyco/openrds/actions/workflows/checks.yaml/badge.svg)](https://github.com/kerjakuyco/openrds/actions/workflows/checks.yaml)
@@ -46,7 +46,8 @@ Each database runs in its own container with its own volume, network and generat
 - **Made for teams.** Accounts with admin, operator and viewer roles, invitations and password resets. Everyone sees and ends their own sessions, and sensitive actions ask for the password again.
 - **An audit log you can check.** Every sign-in, change, password reveal and refusal, with who, from which address and browser, and the outcome. Filter it, export it as CSV or JSON Lines, and check that no entry was edited or removed. Admins set password rules, session and idle timeouts, and which addresses may open the console.
 - **Alerts where you work.** Slack, Discord, Telegram, webhook or email messages when a database turns unhealthy, crashes or runs out of memory, an operation fails, disk space runs low, or sign-ins are locked and security settings change.
-- **Simple to run.** One Go binary and Docker. No external services, no frontend build step.
+- **Updates from the dashboard.** The console checks for new versions and lists what changed. **Update now** rebuilds and restarts the console while your databases keep running, and goes back to the old version by itself if the new one doesn't start.
+- **Simple to run.** One Go binary and Docker on an Ubuntu LTS server. No external services, no frontend build step.
 
 ## Supported engines
 
@@ -71,21 +72,21 @@ A database keeps its version until you upgrade it: **Upgrade** moves it to a new
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/network.png" alt="Connectivity and security with public access through an IP allowlist"><p align="center"><b>Public access and firewall</b></p></td>
-    <td width="50%"><img src="docs/images/storage.png" alt="Backup storage connected to an S3-compatible bucket"><p align="center"><b>S3 backup storage</b></p></td>
+    <td width="50%"><img src="docs/images/storage.png" alt="Settings → Backup storage connected to an S3-compatible bucket"><p align="center"><b>S3 backup storage</b></p></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/servers.png" alt="The Servers page: each server's status, capacity and databases, and a card to add another"><p align="center"><b>Servers</b></p></td>
     <td width="50%"><img src="docs/images/create.png" alt="The create database form with engine, version, template and a summary of the host's allocation"><p align="center"><b>Create a database</b></p></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/audit.png" alt="The audit log: who signed in or changed what, from which address and browser, and the outcome"><p align="center"><b>Audit log</b></p></td>
-    <td width="50%"><img src="docs/images/security.png" alt="Security settings: password rules, session and idle limits, allowed addresses and audit log retention"><p align="center"><b>Security settings</b></p></td>
+    <td width="50%"><img src="docs/images/audit.png" alt="Settings → Audit log: who signed in or changed what, from which address and browser, and the outcome"><p align="center"><b>Audit log</b></p></td>
+    <td width="50%"><img src="docs/images/security.png" alt="Settings → Security: password rules, session and idle limits, allowed addresses and audit log retention"><p align="center"><b>Security settings</b></p></td>
   </tr>
 </table>
 
 ## Quick start
 
-You need a Linux VPS (Ubuntu 24.04 or 22.04, or Debian 12, with 2 GB of memory or more) and SSH access. The installer sets up Docker for you if it's missing.
+You need a VPS running **Ubuntu 26.04 LTS** (x86-64 or ARM64, 2 GB of memory or more) and SSH access. The installer sets up Docker for you if it's missing.
 
 1. **Install.** On the server, run:
 
@@ -103,16 +104,20 @@ You need a Linux VPS (Ubuntu 24.04 or 22.04, or Debian 12, with 2 GB of memory o
 4. **Create a database.** Pick PostgreSQL, MySQL or Valkey. It's ready in about a minute.
 5. **Connect.** Choose **Connect** on the database and copy the connection string into your app.
 
-**New to servers?** Follow the **[step-by-step Linux VPS guide with screenshots](docs/install.md)**. It covers preparing the server, backups to S3, alerts, your team, internet access, more servers, updates and troubleshooting.
+Later, **Settings → Updates** shows when a new version is out and installs it in one click.
+
+**New to servers?** Follow the **[step-by-step Ubuntu VPS guide with screenshots](docs/install.md)**. It covers preparing the server, backups to S3, alerts, your team, internet access, more servers, updates and troubleshooting.
 
 <details>
 <summary><b>Installer details and requirements</b></summary>
 
 <br>
 
-The installer downloads OpenRDS into `~/openrds`, offers to install Docker with Docker's official script if it is missing, builds and starts the console, and then prints what to open. It continues with `sudo` when your user cannot use Docker. Running the install command again updates OpenRDS (in a clone of your own, run `git pull` and then `sh install.sh`), and keeps your databases, backups and accounts. Set `OPENRDS_YES=1` to accept its questions, or `OPENRDS_DIR` to choose another folder.
+The installer downloads OpenRDS into `~/openrds` with git (and offers to install git first if it's missing), offers to install Docker with Docker's official script if it is missing, builds and starts the console, and then prints what to open. It continues with `sudo` when your user cannot use Docker. Set `OPENRDS_YES=1` to accept its questions, or `OPENRDS_DIR` to choose another folder.
 
-OpenRDS needs **Docker Engine 28+** (rootful, with the local `/var/run/docker.sock`) and the **Docker Compose plugin**. Size the server for your engines, data and local backups. To choose another console port or monitoring interval, copy `.env.example` to `.env` and set `OPENRDS_PORT` or `OPENRDS_METRICS_INTERVAL` before installing.
+To update, choose **Update now** under **Settings → Updates**, or run the install command again (in a clone of your own, run `git pull` and then `sh install.sh`). Both keep your databases, backups and accounts, and the databases keep running.
+
+OpenRDS is built and tested for **Ubuntu 26.04 LTS**, the latest long-term support release, on x86-64 and ARM64. It needs **Docker Engine 28+** (rootful, with the local `/var/run/docker.sock`) and the **Docker Compose plugin**, which the installer sets up; other 64-bit Linux with those may work but isn't tested. Size the server for your engines, data and local backups. To choose another console port, monitoring interval or how often to look for updates, copy `.env.example` to `.env` and set `OPENRDS_PORT`, `OPENRDS_METRICS_INTERVAL` or `OPENRDS_UPDATE_CHECK_INTERVAL` before installing.
 
 The console and databases listen only on the server itself, so you reach them through an SSH tunnel. Until the first account exists, whoever opens the console can create it, which means someone with SSH access to the server. If you changed the console port, use that port in the tunnel and URL.
 
@@ -134,6 +139,7 @@ flowchart LR
 ```
 
 - **One control plane.** A single Go binary serves the console and the HTTP API. It makes changes with Docker Compose, and reads status and metrics and runs engine commands through the Docker Engine API: on its own server through the Docker socket, on others as Docker over SSH with pinned host keys. Its state (accounts, sessions, the audit log, database metadata, certificates, backups) lives in one Docker volume, with backup and event lists kept in memory so pages come back in milliseconds.
+- **Updates that undo themselves.** The install is a git checkout. To update, the console starts a short-lived container from its own image that moves the checkout forward, rebuilds the images and restarts the console with Compose; if the new version doesn't become healthy, it puts the old images back. Databases are separate Compose projects, so they keep running.
 - **Isolated databases.** Every database is its own Compose project, with its own network, data volume and random password. Ports are published on the server's loopback interface only.
 - **Opt-in internet access.** A small gateway container forwards connections from allowed addresses only, and logs every attempt.
 - **Backups off the server.** Backups are logical dumps; for point-in-time recovery, PostgreSQL's are physical base backups with archived WAL, and MySQL's record their position in the binary logs OpenRDS copies every minute. They are stored on the server and, when you connect storage, copied to an S3-compatible bucket with signed requests.
@@ -143,8 +149,8 @@ flowchart LR
 
 | Guide | What's inside |
 | --- | --- |
-| [Install guide](docs/install.md) | Set up a Linux VPS step by step, with screenshots: prepare the server, install, first database, backups, alerts, team, internet access, more servers, updates, uninstall and troubleshooting. |
-| [User guide](docs/guide.md) | Databases and versions, access and security, servers, connection pooling, read replicas, settings, backups and point-in-time recovery, accounts and roles, security settings and the audit log, notifications, monitoring, where state lives. |
+| [Install guide](docs/install.md) | Set up an Ubuntu 26.04 VPS step by step, with screenshots: prepare the server, install, first database, backups, alerts, team, internet access, more servers, updates, uninstall and troubleshooting. |
+| [User guide](docs/guide.md) | Databases and versions, access and security, servers, connection pooling, read replicas, settings, backups and point-in-time recovery, accounts and roles, security settings and the audit log, updates, notifications, monitoring, where state lives. |
 | [HTTP API](docs/api.md) | Authentication, every endpoint, the roles they need, and examples. |
 | [Contributing](CONTRIBUTING.md) | Development setup, project layout, tests and pull requests. |
 | [Security policy](SECURITY.md) | How to report a vulnerability privately. |
@@ -169,7 +175,7 @@ Everyone taking part is expected to follow our [Code of Conduct](CODE_OF_CONDUCT
 
 ## Support
 
-- **Questions and bugs:** [open an issue](https://github.com/kerjakuyco/openrds/issues). Include your OpenRDS commit, OS and Docker version.
+- **Questions and bugs:** [open an issue](https://github.com/kerjakuyco/openrds/issues). Include your OpenRDS version (under **Settings → Updates**, or `docker compose exec openrds openrds version`), OS and Docker version.
 - **Security problems:** please don't open a public issue. Use **Report a vulnerability** on the [Security tab](https://github.com/kerjakuyco/openrds/security), as described in [SECURITY.md](SECURITY.md).
 
 ## Sponsor
@@ -179,5 +185,7 @@ OpenRDS is free and open source. If it saves you time or money, please consider 
 ## License
 
 OpenRDS is licensed under the [Apache License 2.0](LICENSE). You can use, modify and distribute it, including for commercial purposes, as long as you keep the license and [notice](NOTICE). Contributions are accepted under the same license.
+
+PostgreSQL, MySQL, Valkey and their logos are trademarks of their respective owners. OpenRDS isn't affiliated with or endorsed by them, and shows the logos only to name each engine; see [NOTICE](NOTICE) for where the drawings come from.
 
 Copyright © 2026 Fatur Jr and OpenRDS contributors.

@@ -1,12 +1,12 @@
-# Install OpenRDS on a Linux VPS
+# Install OpenRDS on an Ubuntu VPS
 
-This guide takes you from an empty Linux server to a running database your app can use, with backups, alerts and a team. It takes about 20 minutes, and you don't need to know Docker.
+This guide takes you from an empty Ubuntu server to a running database your app can use, with backups, alerts and a team. It takes about 20 minutes, and you don't need to know Docker.
 
 **Contents:** [What you need](#what-you-need) · [1. Prepare the server](#1-prepare-the-server) · [2. Install OpenRDS](#2-install-openrds) · [3. Open the console](#3-open-the-console) · [4. Create your account](#4-create-your-administrator-account) · [5. Create a database](#5-create-your-first-database) · [6. Connect your app](#6-connect-your-application) · [7. Protect your backups](#7-protect-your-backups) · [8. Get alerts](#8-get-alerts) · [9. Invite your team](#9-invite-your-team) · [10. Internet access](#10-optional-allow-connections-from-the-internet) · [11. More servers](#11-optional-add-more-servers) · [Update](#update-openrds) · [Move to a new server](#move-to-a-new-server) · [Uninstall](#uninstall) · [Security checklist](#security-checklist) · [Troubleshooting](#troubleshooting)
 
 ## What you need
 
-- **A Linux server (VPS)** from any provider. Ubuntu 24.04 or 22.04 LTS and Debian 12 are tested; any 64-bit Linux (x86-64 or ARM64) that runs Docker Engine 28 or newer works.
+- **A VPS running Ubuntu 26.04 LTS**, the latest long-term support release, from any provider, on x86-64 or ARM64. OpenRDS is built for it, and every change is tested on it. Choose Ubuntu 26.04 LTS when you create the server; other 64-bit Linux that runs Docker Engine 28 or newer may work, but isn't tested.
 - **SSH access** as a user that can use `sudo`, or as `root`.
 - **A terminal on your computer** with `ssh`: Terminal on macOS and Linux, or PowerShell or Windows Terminal on Windows.
 
@@ -20,7 +20,7 @@ How big a server? Each database gets the memory you give it, so add them up:
 
 Backups are full copies, kept on the same disk until they expire, so leave room for them: a 2 GB database backed up daily for 7 days needs up to 14 GB more. [Backup storage](#7-protect-your-backups) keeps copies off the server too.
 
-You don't need to install Docker yourself: the installer offers to do it.
+You don't need to install Docker yourself: the installer offers to do it, from Docker's official packages for Ubuntu 26.04.
 
 ## 1. Prepare the server
 
@@ -38,7 +38,9 @@ ssh root@203.0.113.10
 apt update && apt upgrade -y
 ```
 
-**Use your own user, not root.** If your provider only gave you `root`, create a user that can use `sudo`, copy your SSH key to it, and sign in again as that user:
+Ubuntu then installs security updates by itself every day (`unattended-upgrades` is on by default). If `apt` said a restart is needed, run `reboot` and sign in again.
+
+**Use your own user, not root.** If your provider gave you a user such as `ubuntu`, sign in with it and skip this. If it only gave you `root`, create a user that can use `sudo`, copy your SSH key to it, and sign in again as that user:
 
 ```sh
 adduser deploy
@@ -48,7 +50,7 @@ exit
 ssh deploy@203.0.113.10
 ```
 
-**Turn on the firewall, allowing only SSH** (on Debian, install it first with `sudo apt install ufw`):
+**Turn on the firewall, allowing only SSH.** Ubuntu comes with `ufw`:
 
 ```sh
 sudo ufw allow OpenSSH
@@ -83,7 +85,7 @@ sh install.sh
 
 The installer:
 
-1. Downloads OpenRDS into `~/openrds`.
+1. Downloads OpenRDS into `~/openrds` with git, which Ubuntu includes (it offers to install git if it's missing).
 2. Offers to install Docker with Docker's official script if it's missing. Answer **Y**.
 3. Continues with `sudo` if your user can't use Docker yet. Enter your password if asked.
 4. Builds and starts OpenRDS. The first build takes a few minutes.
@@ -172,7 +174,7 @@ Open the database and choose **Connect**: it shows the connection string. Click 
 
 ![Automated backups: one row per database](images/backups.png)
 
-Backups are stored on the server, so they're lost if the server is. Keep a copy elsewhere with **Settings → Backup storage** in the sidebar:
+Backups are stored on the server, so they're lost if the server is. Keep a copy elsewhere: open **Settings** at the bottom of the sidebar, then **Backup storage**.
 
 1. At your storage provider (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi or MinIO), create a **private bucket**, and an **access key** that can read, write, list and delete in it.
 2. In OpenRDS, pick the provider. The endpoint and region are filled in for you; adjust them to your bucket.
@@ -196,7 +198,7 @@ Under **Settings → Users**, click **Invite user**, choose a role and send the 
 - **Operator:** manage databases, backups and access.
 - **Viewer:** look only.
 
-![Users: roles, invitations and status](images/users.png)
+![Settings → Users: roles, invitations and status](images/users.png)
 
 Teammates open the link through their own SSH tunnel, like in [step 3](#3-open-the-console). Give each of them their own SSH user on the server.
 
@@ -233,13 +235,15 @@ The new server only needs SSH open to the console's server. OpenRDS finds the se
 
 ## Update OpenRDS
 
-Run the install command again:
+When a new version is out, a dot appears beside **Settings** in the sidebar, and the dashboard suggests it. Open **Settings → Updates** to see what changed, then choose **Update now**. OpenRDS downloads the new version, builds it and restarts the console: a few minutes in all, and the page reconnects by itself. Your databases keep running the whole time, and if the new version doesn't start, OpenRDS goes back to the old one by itself. [More about updates](guide.md#updates).
+
+You can also update on the server: run the install command again.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kerjakuyco/openrds/main/install.sh | sh
 ```
 
-It downloads the newest version into `~/openrds`, rebuilds the console and keeps your databases, backups and accounts. Databases keep running during the update; only the console restarts. To update a copy you cloned yourself, run `git pull` and then `sh install.sh` in it.
+It downloads the newest version into `~/openrds`, rebuilds the console and keeps your databases, backups and accounts. To update a copy you cloned yourself, run `git pull` and then `sh install.sh` in it. Installed OpenRDS before updates came to the console? Run the install command once more, and **Settings → Updates** works from then on.
 
 ## Move to a new server
 
@@ -260,7 +264,8 @@ docker compose down -v
 
 - Sign in with SSH keys and turn off password sign-in (`PasswordAuthentication no` in `/etc/ssh/sshd_config`).
 - Keep only SSH open in `ufw` and your provider's firewall.
-- Turn on automatic security updates: `sudo apt install unattended-upgrades`.
+- Keep Ubuntu's automatic security updates on (`unattended-upgrades`, on by default), and restart when `apt` asks.
+- Install new versions of OpenRDS from **Settings → Updates** when a dot shows beside **Settings**.
 - Give each person their own OpenRDS account and SSH user, with the smallest role that works.
 - Under **Settings → Security**, sign people out when idle, and keep the audit log as long as your policy asks.
 - Look through the **Audit log** now and then. **Check integrity** confirms no entry was changed or removed.
@@ -298,12 +303,14 @@ cd ~/openrds && sudo docker compose exec openrds openrds reset-password YOUR_USE
 
 **The disk limit says "not enforceable here".** Disk limits need rootful Docker on Linux. Leave the field empty for a regular volume.
 
+**An update didn't finish.** **Settings → Updates** says why; **Details** shows what git and Docker printed. If the new version didn't start, OpenRDS is already back on the old one. "Changed by hand" means files in `~/openrds` were edited: see them with `git -C ~/openrds status`, undo them with `git -C ~/openrds checkout -- .`, and try again. Without access to GitHub from the server, the check fails; update later, or from a copy you bring over yourself.
+
 **Something else went wrong.** Check the console's **Events** page, the database's **Logs** tab, or the console's own log:
 
 ```sh
 cd ~/openrds && sudo docker compose logs --tail 100 openrds
 ```
 
-If you're stuck, [open an issue](https://github.com/kerjakuyco/openrds/issues) with your OpenRDS version (`git -C ~/openrds log -1 --oneline`), your Linux and Docker versions, and what you saw.
+If you're stuck, [open an issue](https://github.com/kerjakuyco/openrds/issues) with your OpenRDS version (under **Settings → Updates**, or `git -C ~/openrds log -1 --oneline`), your Ubuntu and Docker versions (`lsb_release -d; docker version --format '{{.Server.Version}}'`), and what you saw.
 
 For every feature in detail, read the [user guide](guide.md).
