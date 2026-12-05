@@ -39,7 +39,7 @@ The console is plain HTML, CSS and JavaScript modules embedded in the binary, so
 
 | Path | What it does |
 | --- | --- |
-| `main.go`, `cli.go` | Startup, configuration and the `openrds` maintenance commands (`api-key`, `reset-password`, `reset-two-factor`, `version`, `gateway`, `update-run`) |
+| `main.go`, `cli.go` | Startup, configuration and the `openrds` maintenance commands (`api-key`, `rotate-api-key`, `reset-password`, `reset-two-factor`, `version`, `gateway`, `update-run`) |
 | `api.go`, `auth.go` | HTTP routes, roles, sign-in and asking for the password again before sensitive actions |
 | `sessions.go` | Server-side sessions: their limits, idle sign-out, devices and signing out |
 | `policy.go`, `web/policies.mjs` | Security settings: password rules, the two-factor requirement, session limits, the console allowlist and trusted proxies |
@@ -49,6 +49,9 @@ The console is plain HTML, CSS and JavaScript modules embedded in the binary, so
 | `serve.go` | Responses on the wire: compressed, revalidated console files and compressed JSON |
 | `library.go` | The backup library and event history in memory, and pages of them with filters and sorting |
 | `users.go`, `users_api.go` | Accounts, invitations and password hashing |
+| `web/users.mjs`, `web/user.mjs` | Settings → Users, and one person's page: account, two-factor sign-in, sessions, tokens and recent audit entries |
+| `tokens.go`, `web/tokens.mjs` | Personal API tokens and the shared API key: hashed secrets, roles capped by the owner, expiry warnings, last use, revocation and rotation |
+| `scope.go`, `web/scope.mjs` | Scoped access: an operator or viewer limited to databases by tag, server or name, and the checks and list filters that hide the rest |
 | `store.go`, `instances.go` | Database records, create, modify, start, stop and delete |
 | `docker.go`, `engines/` | Engine definitions and the Compose templates each database runs from |
 | `versions.go` | The engine version catalog: which versions you can choose, and which one is the default |
@@ -72,6 +75,7 @@ The console is plain HTML, CSS and JavaScript modules embedded in the binary, so
 | `notify.go` | Notifications: health and disk checks, the event categories, and messages to Slack, Discord, Telegram, webhooks and email |
 | `web/` | The console: HTML, CSS and JavaScript modules |
 | `web/nav.mjs`, `web/settings-hub.mjs` | The sidebar, and the Settings page with its menu of sections under `#/settings/…` |
+| `web/databases.mjs`, `web/bulk.mjs` | The database list with its preview, and bulk actions on the ticked rows: start, stop, reboot, snapshot and tags, three at a time |
 | `web/icons.svg` | The icon sprite, with the engine logos (their sources are in [NOTICE](NOTICE)) |
 | `web/fonts/` | Source Sans 3 and IBM Plex Mono (Latin subsets), self-hosted, with their SIL Open Font License texts |
 | `scripts/` | End-to-end checks against a real Docker installation |
@@ -102,9 +106,9 @@ npm install --prefix /tmp/openrds-ui playwright-core
 NODE_PATH=/tmp/openrds-ui/node_modules node scripts/ui-smoke.cjs
 ```
 
-`scripts/smoke.py` exercises PostgreSQL, MySQL and Valkey against real Docker: accounts and roles, sessions, asking for the password again and the audit log; the version the console was built from and a check for new ones; database users, password changes, required TLS and the firewall gateway; parameters, a deferred change applied by reboot, metric history, backups, a restore drill, deletion protection and a final snapshot restored into a new database; engine builds, maintenance windows and a real engine patch; alarms that fire and resolve; a snapshot of each engine's oldest version restored into its latest; MySQL point-in-time recovery; backup storage against a signature-checking S3 gateway, including an import and restore after losing the local copy, encryption with an import by recovery key after losing the server's keys, and a restore drill of a base backup; and a second server reached over SSH (a privileged Docker-in-Docker container), with a database there on its private address, a snapshot restored onto this server, a read replica on a second test server, a move between them, and a server going away and coming back.
+`scripts/smoke.py` exercises PostgreSQL, MySQL and Valkey against real Docker: accounts and roles, sessions, asking for the password again and the audit log; two-factor sign-in; personal API tokens, their refusals and revocation, and rotating the API key; an operator limited to one tag who can't see or change other databases and their backups; the version the console was built from and a check for new ones; database users, password changes, required TLS and the firewall gateway; parameters, a deferred change applied by reboot, metric history, backups, a restore drill, deletion protection and a final snapshot restored into a new database; engine builds, maintenance windows and a real engine patch; alarms that fire and resolve; a snapshot of each engine's oldest version restored into its latest; MySQL point-in-time recovery; backup storage against a signature-checking S3 gateway, including an import and restore after losing the local copy, encryption with an import by recovery key after losing the server's keys, and a restore drill of a base backup; and a second server reached over SSH (a privileged Docker-in-Docker container), with a database there on its private address, a snapshot restored onto this server, a read replica on a second test server, a move between them, and a server going away and coming back.
 
-`scripts/ui-smoke.cjs` drives Chrome on desktop and mobile: first-run setup, creating a database from the dashboard, every tab, settings changed in place, the maintenance window, a snapshot and a restore drill, modify and reboot, backup storage with encryption and its recovery key, alarms, the restore form, events and themes, the settings menu and old addresses that lead into it, security settings, the audit log and the Updates page, and a viewer who accepts an invitation in a second browser and sees only the settings meant for them. On a fresh installation it creates the first administrator account; with accounts already there, it signs in through an invitation made with the API key. CI runs it after `scripts/smoke.py` on the same installation.
+`scripts/ui-smoke.cjs` drives Chrome on desktop and mobile: first-run setup, creating a database from the dashboard, every tab, settings changed in place, the maintenance window, a snapshot and a restore drill, modify and reboot, backup storage with encryption and its recovery key, alarms, the restore form, events and themes, the settings menu and old addresses that lead into it, security settings, the audit log and the Updates page, bulk tags and snapshots from the list, a viewer who accepts an invitation in a second browser and sees only the settings meant for them, that viewer's page and their access limited to a tag, a personal API token made, used and revoked, and two-factor sign-in. On a fresh installation it creates the first administrator account; with accounts already there, it signs in through an invitation made with the API key. CI runs it after `scripts/smoke.py` on the same installation.
 
 ## Guidelines
 

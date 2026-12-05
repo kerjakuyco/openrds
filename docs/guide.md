@@ -123,6 +123,12 @@ A starting database gets up to 15 minutes to become healthy, enough to replay it
 
 Turn on **deletion protection** to make delete fail until it is turned off. When you delete a database you can take a **final snapshot** first; it needs a running database, and if it fails nothing is deleted.
 
+### Several databases at once
+
+In **Databases**, tick the databases to act on (Shift-click ticks a range, the box in the header ticks the page) and use the bar that appears above the list: **Start**, **Stop**, **Reboot**, **Snapshot**, or **Tags** to add a tag to all of them or remove one. A button shows how many databases it applies to when that isn't all of them. OpenRDS lists the databases before it starts and names the ones it skips and why, such as a database that is already running or busy with another operation. It works on three at a time, each as its own operation, so the events and the audit log show every database. The progress dialog can be closed while the work goes on. Databases that failed stay ticked, to try again. Ticks stay while you filter and page; Escape clears them. Delete stays one database at a time. On a phone the bar sits at the bottom of the screen.
+
+![Bulk actions: three databases ticked, with start, stop, reboot, snapshot and tags for all of them above the list](images/bulk.png)
+
 ### Engine parameters
 
 Each engine offers a checked list of settings, such as `shared_buffers`, `work_mem`, `max_connections` and `shared_preload_libraries` (`pg_stat_statements` by default, for the Performance tab) for PostgreSQL; `innodb_buffer_pool_size`, `slow_query_log` and `sql_mode` for MySQL; `maxmemory-policy`, `save` and `notify-keyspace-events` for Valkey. `GET /api/engines` and the parameter editor list every setting with its type, range, default and description. Values are validated before they reach the database command line, and a cache size (`shared_buffers`, `innodb_buffer_pool_size`) must be smaller than the memory limit.
@@ -239,9 +245,9 @@ Five failed sign-ins in a row lock that username for 30 seconds, doubling up to 
 
 **Sessions** are kept on the server; the browser holds only a random secret in an HTTP-only cookie. A session lasts 12 hours, and can also end after a while without use (see [Security settings](#security-settings)). The console's own refreshes, such as the list every 15 seconds or live charts and logs, don't count as use. **Settings → Account → Sessions** lists where you're signed in, with the browser, address and last activity, and signs out any one of them; **Sign out other sessions** ends all but this one, and so does changing your password. An admin can sign someone out everywhere from **Settings → Users**.
 
-**Confirm it's you.** Revealing or resetting a database password, adding, changing or deleting a database user, downloading or deleting a backup, deleting a database, exporting the audit log, setting up or turning off two-factor sign-in, new recovery codes, and every change only an admin can make ask for your password again when you last entered it more than 15 minutes ago. Each of them starts the 15 minutes again, so a series of changes asks once. Scripts that send the API key are not asked.
+**Confirm it's you.** Revealing or resetting a database password, adding, changing or deleting a database user, downloading or deleting a backup, deleting a database, exporting the audit log, setting up or turning off two-factor sign-in, new recovery codes, making an API token or a new secret for one, and every change only an admin can make ask for your password again when you last entered it more than 15 minutes ago. Each of them starts the 15 minutes again, so a series of changes asks once. Scripts that send the API key or a token are not asked.
 
-Events record who did what: an account name, `command line` for the reset command below, `API key` for scripts, or OpenRDS itself for scheduled work. The [audit log](#audit-log) records more: sign-ins, refusals, and where each request came from.
+Events record who did what: an account name (also for its [API tokens](#api-tokens)), `command line` for the reset command below, `API key` for scripts, or OpenRDS itself for scheduled work. The [audit log](#audit-log) records more: sign-ins, refusals, and where each request came from.
 
 **Forgot your password?** Another administrator can send you a reset link from **Settings → Users**. If you are the only administrator, run this on the server, in the OpenRDS folder, and open the link it prints:
 
@@ -271,6 +277,38 @@ docker compose exec openrds openrds reset-two-factor YOUR_USERNAME
 
 The audit log records each step: setup, sign-ins with the kind of code, wrong codes, new recovery codes, turning it off and resets. Turning it off and resets also go to the **Security** channels.
 
+### A person's page
+
+Each name under **Settings → Users** opens that person's page: their role and status, two-factor sign-in, the databases they reach, where they're signed in, their API tokens, and their latest audit entries, either **By** them or **About the account**. From there an admin changes the role, resends an invite, resets the password or two-factor sign-in, signs them out, revokes a token, or disables and deletes the account. **Open audit log** shows all of their entries.
+
+![A person's page: account, two-factor sign-in, database access, sessions, API tokens and recent activity](images/user.png)
+
+### Access to some databases
+
+An operator or viewer can be limited to some databases: **Database access → Change** on their page. Choose databases by **tag**, such as `env=staging`, by **server**, or by **name**: an exact name, or the start of one followed by `*`, such as `staging-*`. A database is in reach when any rule matches it, and the dialog shows how many databases the rules reach now.
+
+Everything else is hidden from them: other databases, their backups and their events, and the API answers as if those didn't exist. Of the events about people, they see only their own account's. A backup follows its database; once the database is deleted, the backup keeps the tags and server it was taken with. Backups taken before OpenRDS recorded those are reached only by a name rule.
+
+They still create databases, inside their access: the form adds the first tag of their scope and offers only their servers. A restore, a copy to a point in time, a read replica or a move must end inside too, and a tag change that would take a database outside is refused. Their [API tokens](#api-tokens) have the same limit. Admins always reach every database, and making someone an admin lifts the limit.
+
+![Limiting an operator to databases tagged env=staging or named staging-*](images/scope.png)
+
+### API tokens
+
+Scripts can use a **personal API token** instead of the shared API key. Everyone makes their own under **Settings → Account → API tokens**: a name, a role up to their own, and how long it lasts: 7, 30, 90 (the default) or 365 days. Every token expires. The token is shown once and OpenRDS keeps only its hash. Send it like the API key, as `Authorization: Bearer ordt_…`.
+
+A token acts as its owner. The audit log records its requests under the owner's name, with the token's name, and its role never exceeds the owner's, even after the owner's role changes. A token can't change its own account: no passwords, sessions, two-factor sign-in or other tokens. The list shows when each token was last used and from where. A week before a token that was used in the last month expires, OpenRDS warns its owner on the dashboard and through the **Security** channels; **New secret** gives it a new secret and a new expiry. **Revoke** stops a token at once. Admins see and revoke anyone's tokens on their page. Disabling an account stops its tokens, a password reset pauses them until the new password is set, and deleting the account deletes them. A new token with the Admin role is sent to the **Security** channels.
+
+![API tokens on the account page: last used, expiry and the actions for each](images/tokens.png)
+
+### The API key
+
+The shared API key has the Admin role. Older scripts use it, and so does the command line on the server. **Settings → Security → API key** shows its last four characters, when and from where it was last used, and how many personal tokens are in use. **Rotate key** replaces it, for example after it leaked: the old key stops at once, browsers that signed in with it are signed out, and the new key is shown once. On the server, the same:
+
+```sh
+docker compose exec openrds openrds rotate-api-key
+```
+
 ## Security settings
 
 Admins change these under **Settings → Security**. Each panel saves on its own, and the change is recorded in the audit log and sent to the **Security** notification channels.
@@ -299,7 +337,7 @@ When the console is reached over HTTPS, through a trusted proxy or directly, its
 - password reveals, backup downloads and audit log exports;
 - requests refused for lack of a role, and visits from addresses outside the allowlist.
 
-Each entry has the time, the person and how they connected (console, API key or command line), their role, the address and browser, the action and what it acted on, the outcome (**Succeeded**, **Failed** or **Denied**), the HTTP status and any error message. Filter by person, outcome, period or text, in pages of 50; the page follows new entries. Repeated refusals, such as a script with a wrong API key, are recorded once a minute each.
+Each entry has the time, the person and how they connected (console, API key, one of their API tokens by name, or command line), their role, the address and browser, the action and what it acted on, the outcome (**Succeeded**, **Failed** or **Denied**), the HTTP status and any error message. Filter by person, outcome, period or text, in pages of 50; the page follows new entries. Repeated refusals, such as a script with a wrong API key, are recorded once a minute each.
 
 The newest 20,000 entries show in the console. **Export** downloads every kept entry that matches the filters, oldest first: **CSV** for spreadsheets, or **JSON Lines** exactly as stored. Cells that would start a spreadsheet formula are prefixed with `'`.
 
@@ -396,9 +434,9 @@ The sidebar holds the pages you use every day: Dashboard, Databases, Backups, Se
 
 ## Where state lives
 
-- `openrds_control` is the Docker volume mounted at `/var/lib/openrds`. It holds the API key (`admin-token`), accounts (`users.json`, with password hashes, two-factor keys and hashes of recovery codes), sessions (`sessions.json`, with only a hash of each browser's secret), security settings (`security.json`), the audit log (`audit/`), the last update's progress (`update/run.json`), instance metadata and database passwords, backup storage settings (`offsite.json`) and the keys that encrypt its copies (`backup-keys.json`), notification settings (`notifications.json`), alarms (`alarms.json`, and the ones firing in `alarm-state.json`), engine patch checks (`patches.json`), restore drill results (`drills.json`), the TLS certificate authority and database certificates (`tls/`), generated Compose overrides, activity history, metric history, and completed backups.
+- `openrds_control` is the Docker volume mounted at `/var/lib/openrds`. It holds the API key (`admin-token`), accounts (`users.json`, with password hashes, two-factor keys and hashes of recovery codes), sessions (`sessions.json`, with only a hash of each browser's secret), personal API tokens (`tokens.json`, with only a hash of each token), security settings (`security.json`), the audit log (`audit/`), the last update's progress (`update/run.json`), instance metadata and database passwords, backup storage settings (`offsite.json`) and the keys that encrypt its copies (`backup-keys.json`), notification settings (`notifications.json`), alarms (`alarms.json`, and the ones firing in `alarm-state.json`), engine patch checks (`patches.json`), restore drill results (`drills.json`), the TLS certificate authority and database certificates (`tls/`), generated Compose overrides, activity history, metric history, and completed backups.
 - Each database has its own named data volume. Its internal Compose project name is in `instances/<name>.json` in the control volume. Treat this metadata as secret.
 - The control plane uses the host Docker socket to operate these projects and read their statistics, and Docker over SSH for other servers; anyone with shell access to the server, the API key or an administrator account is a trusted operator.
 - Other servers are in `servers/`, and the console's SSH key, pinned host keys and SSH settings in `ssh/`. The key opens Docker on every server, so treat the control volume as secret.
 - To update: choose **Update now** under **Settings → Updates**, run the install command again, or pull your chosen revision and run `sh install.sh`. Rebuilding the dashboard preserves existing database containers, volumes, and credentials. Existing databases keep automated backups off until you set a retention period. `docker compose down` in the checkout stops the dashboard; **`down -v` also deletes the control volume**.
-- To rotate the API key, run `docker compose stop openrds`, `docker compose run --rm --no-deps --entrypoint rm openrds /var/lib/openrds/admin-token`, then `docker compose up -d`. Browsers that signed in with the old key sign in again; people who signed in with a password stay signed in. To sign everyone out, also remove `/var/lib/openrds/sessions.json` the same way.
+- To rotate the API key, choose **Rotate key** under **Settings → Security**, or run `docker compose exec openrds openrds rotate-api-key`. Browsers that signed in with the old key sign in again; people who signed in with a password stay signed in. To sign everyone out, run `docker compose stop openrds`, `docker compose run --rm --no-deps --entrypoint rm openrds /var/lib/openrds/sessions.json`, then `docker compose up -d`.

@@ -45,7 +45,9 @@ Each database runs in its own container with its own volume, network and generat
 - **A console that answers at a glance.** The database list shows live load, copyable endpoints and replicas under their source, and previews any database beside the list with its last hour of CPU, memory and connections and quick actions. Each database opens on an overview of its health, how to connect, replication, backups and recent events. **Jump to** (Ctrl K, or ⌘K on a Mac) finds any page, database or server in a few keystrokes.
 - **Fast at any size.** Lists of databases, backups and events come in pages, so the console stays quick with hundreds of databases and thousands of backups, even over a slow SSH tunnel.
 - **Easy to operate.** Monitoring charts with connections, throughput, cache hit ratio, the longest running statement and data volume use, Performance insights with the top statements and what runs now, logs and events, deletion protection, settings that apply now or at the next restart, and a dashboard that recommends what to fix. Snapshots and restores of large databases finish even if your browser disconnects, and backups never fill the disk your databases need.
-- **Made for teams.** Accounts with admin, operator and viewer roles, invitations and password resets. Everyone sees and ends their own sessions, and sensitive actions ask for the password again.
+- **Made for teams.** Accounts with admin, operator and viewer roles, invitations and password resets, and a page for each person with their sessions, tokens and recent activity. Limit an operator or viewer to some databases by tag, server or name, such as only `env=staging`: the rest, with its backups and events, stays hidden from them. Everyone sees and ends their own sessions, and sensitive actions ask for the password again.
+- **Several databases at once.** Tick databases in the list, then start, stop, reboot, snapshot or tag them in one go, with each one's progress and result.
+- **API tokens for every script.** Each person makes their own tokens with a role up to theirs and an expiry, sees when each was last used, and revokes them. Expiring tokens in use are announced a week ahead, and the shared API key can be rotated in one click.
 - **Two-factor sign-in.** A code from any authenticator app after the password, with one-time recovery codes for a lost phone. Admins can require it for administrators or for everyone, and reset it for someone who lost both.
 - **An audit log you can check.** Every sign-in, change, password reveal and refusal, with who, from which address and browser, and the outcome. Filter it, export it as CSV or JSON Lines, and check that no entry was edited or removed. Admins set password rules, session and idle timeouts, and which addresses may open the console.
 - **Alarms on what matters.** Recommended alarms watch every database from the start: CPU, memory, connections, replica lag and data volume above a threshold for a few minutes, plus long-running statements. Change the thresholds, add your own for a few databases or a tag, and see what fires on the dashboard.
@@ -94,6 +96,14 @@ A database keeps its version until you upgrade it: **Upgrade** moves it to a new
   <tr>
     <td width="50%"><img src="docs/images/two-factor.png" alt="Setting up two-factor sign-in from the account page: a QR code for an authenticator app and the first code"><p align="center"><b>Two-factor setup</b></p></td>
     <td width="50%"><img src="docs/images/sign-in-code.png" alt="Signing in with two-factor sign-in: the code from the authenticator app after the password, or a recovery code"><p align="center"><b>Sign in with a code</b></p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/user.png" alt="One person's page: role, two-factor sign-in, the databases they reach, sessions, API tokens and recent activity"><p align="center"><b>A person's page</b></p></td>
+    <td width="50%"><img src="docs/images/scope.png" alt="Limiting an operator to databases tagged env=staging or named staging-*, with how many databases that reaches"><p align="center"><b>Access to some databases</b></p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/bulk.png" alt="Bulk actions: three databases ticked in the list, with start, stop, reboot, snapshot and tags for all of them above it"><p align="center"><b>Several databases at once</b></p></td>
+    <td width="50%"><img src="docs/images/tokens.png" alt="Personal API tokens on the account page: role, last use, expiry and a token expiring soon"><p align="center"><b>Personal API tokens</b></p></td>
   </tr>
 </table>
 
@@ -163,7 +173,7 @@ flowchart LR
 | Guide | What's inside |
 | --- | --- |
 | [Install guide](docs/install.md) | Set up an Ubuntu 26.04 VPS step by step, with screenshots: prepare the server, install, first database, backups, alerts, team, internet access, more servers, updates, uninstall and troubleshooting. |
-| [User guide](docs/guide.md) | Databases and versions, access and security, servers, connection pooling, read replicas, settings, backups, point-in-time recovery, restore drills and encrypted backup storage, accounts and roles, two-factor sign-in, security settings and the audit log, updates, maintenance windows and engine patches, alarms and notifications, monitoring, where state lives. |
+| [User guide](docs/guide.md) | Databases and versions, access and security, servers, connection pooling, read replicas, settings, backups, point-in-time recovery, restore drills and encrypted backup storage, accounts and roles, two-factor sign-in, a person's page, access to some databases, API tokens and the API key, security settings and the audit log, bulk actions, updates, maintenance windows and engine patches, alarms and notifications, monitoring, where state lives. |
 | [HTTP API](docs/api.md) | Authentication, every endpoint, the roles they need, and examples. |
 | [Contributing](CONTRIBUTING.md) | Development setup, project layout, tests and pull requests. |
 | [Security policy](SECURITY.md) | How to report a vulnerability privately. |

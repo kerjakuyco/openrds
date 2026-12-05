@@ -205,6 +205,8 @@ Under **Settings → Users**, click **Invite user**, choose a role and send the 
 
 Teammates open the link through their own SSH tunnel, like in [step 3](#3-open-the-console). Give each of them their own SSH user on the server.
 
+To keep someone to some databases, open their name and change **Database access**: for example, an operator who reaches only databases tagged `env=staging`. Scripts get their own **API tokens** under **Settings → Account**, each with a role and an expiry, instead of sharing the API key.
+
 Turn on two-factor sign-in for your own account under **Settings → Account**: a code from an authenticator app on your phone after the password. Save the recovery codes it shows somewhere other than your phone.
 
 ![Settings → Account: setting up two-factor sign-in with a QR code](images/two-factor.png)
@@ -273,7 +275,8 @@ docker compose down -v
 - Keep only SSH open in `ufw` and your provider's firewall.
 - Keep Ubuntu's automatic security updates on (`unattended-upgrades`, on by default), and restart when `apt` asks.
 - Install new versions of OpenRDS from **Settings → Updates** when a dot shows beside **Settings**.
-- Give each person their own OpenRDS account and SSH user, with the smallest role that works.
+- Give each person their own OpenRDS account and SSH user, with the smallest role that works, and limit their **Database access** to the databases they work on.
+- Give each script its own API token with the smallest role and the shortest life that works, rather than the shared API key. If the API key leaks, **Rotate key** under **Settings → Security**.
 - Turn on two-factor sign-in for your account, and require it for administrators under **Settings → Security**.
 - Under **Settings → Security**, sign people out when idle, and keep the audit log as long as your policy asks.
 - Look through the **Audit log** now and then. **Check integrity** confirms no entry was changed or removed.
