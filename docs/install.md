@@ -2,7 +2,7 @@
 
 This guide takes you from an empty Ubuntu server to a running database your app can use, with backups, alerts and a team. It takes about 20 minutes, and you don't need to know Docker.
 
-**Contents:** [What you need](#what-you-need) · [1. Prepare the server](#1-prepare-the-server) · [2. Install OpenRDS](#2-install-openrds) · [3. Open the console](#3-open-the-console) · [4. Create your account](#4-create-your-administrator-account) · [5. Create a database](#5-create-your-first-database) · [6. Connect your app](#6-connect-your-application) · [7. Protect your backups](#7-protect-your-backups) · [8. Get alerts](#8-get-alerts) · [9. Invite your team](#9-invite-your-team) · [10. Internet access](#10-optional-allow-connections-from-the-internet) · [11. More servers](#11-optional-add-more-servers) · [Update](#update-openrds) · [Move to a new server](#move-to-a-new-server) · [Uninstall](#uninstall) · [Security checklist](#security-checklist) · [Troubleshooting](#troubleshooting)
+**Contents:** [What you need](#what-you-need) · [1. Prepare the server](#1-prepare-the-server) · [2. Install OpenRDS](#2-install-openrds) · [3. Open the console](#3-open-the-console) · [4. Create your account](#4-create-your-administrator-account) · [5. Create a database](#5-create-your-first-database) · [6. Connect your app](#6-connect-your-application) · [7. Protect your backups](#7-protect-your-backups) · [8. Get alerts](#8-get-alerts) · [9. Invite your team](#9-invite-your-team) · [10. Internet access](#10-optional-allow-connections-from-the-internet) · [11. More servers](#11-optional-add-more-servers) · [12. More storage](#12-optional-add-more-storage) · [13. Your own domain](#13-optional-use-your-own-domain) · [Update](#update-openrds) · [Move to a new server](#move-to-a-new-server) · [Uninstall](#uninstall) · [Security checklist](#security-checklist) · [Troubleshooting](#troubleshooting)
 
 ## What you need
 
@@ -20,29 +20,29 @@ How big a server? Each database gets the memory you give it, so add them up:
 
 Backups are full copies, kept on the same disk until they expire, so leave room for them: a 2 GB database backed up daily for 7 days needs up to 14 GB more. [Backup storage](#7-protect-your-backups) keeps copies off the server too.
 
-Need more room later? You don't need a bigger plan: attach a volume at your provider and add it on the server's **Disks** page in the console. [More about disks](guide.md#disks-and-storage).
+Need more room later? You don't need a bigger plan: attach an extra disk from your provider and add it in the console ([step 12](#12-optional-add-more-storage)).
 
 You don't need to install Docker yourself: the installer offers to do it, from Docker's official packages for Ubuntu 26.04.
 
 ## 1. Prepare the server
 
-These steps take five minutes and make the server safer. On a server you already run, skip what you've done.
+These steps take five minutes and make the server safer. On a server you already run, skip what you've done. In the commands, replace `203.0.113.10` with your server's IP address, from your provider's control panel.
 
-**Sign in.** Open a terminal on your computer and connect with the address and user from your provider:
-
-```sh
-ssh root@203.0.113.10
-```
-
-**Update the system:**
+**Sign in.** Open a terminal on your computer and connect with the user your provider gave you. OVHcloud and AWS give you `ubuntu`; Hetzner, DigitalOcean, Vultr and Linode give you `root`:
 
 ```sh
-apt update && apt upgrade -y
+ssh ubuntu@203.0.113.10
 ```
 
-Ubuntu then installs security updates by itself every day (`unattended-upgrades` is on by default). If `apt` said a restart is needed, run `reboot` and sign in again.
+**Check the Ubuntu version:**
 
-**Use your own user, not root.** If your provider gave you a user such as `ubuntu`, sign in with it and skip this. If it only gave you `root`, create a user that can use `sudo`, copy your SSH key to it, and sign in again as that user:
+```sh
+lsb_release -ds
+```
+
+It should say **Ubuntu 26.04 LTS**. If it shows an older release, reinstall the server with Ubuntu 26.04 LTS from your provider's control panel. That erases the server, so do it before you put anything on it.
+
+**Signed in as `root`?** Create your own user that can use `sudo`, copy your SSH key to it, and sign in again as that user. With `ubuntu`, skip this.
 
 ```sh
 adduser deploy
@@ -52,21 +52,41 @@ exit
 ssh deploy@203.0.113.10
 ```
 
-**Turn on the firewall, allowing only SSH.** Ubuntu comes with `ufw`:
+**Update the system:**
+
+```sh
+sudo apt update && sudo apt upgrade -y
+```
+
+Ubuntu then installs security updates by itself every day (`unattended-upgrades` is on by default). If `apt` said a restart is needed, run `sudo reboot` and sign in again.
+
+**Turn on the firewall, allowing SSH.** Ubuntu comes with `ufw`:
 
 ```sh
 sudo ufw allow OpenSSH
 sudo ufw enable
 ```
 
-That's all OpenRDS needs: the console and the databases listen only on the server itself, and you reach them through SSH. If you later open a database to the internet, OpenRDS enforces its own allowlist on that port, because Docker publishes ports ahead of `ufw` (see [step 10](#10-optional-allow-connections-from-the-internet)).
+That's all `ufw` needs. The console's web ports, 443 for HTTPS and 80 for Let's Encrypt and redirects, are published by Docker, which goes ahead of `ufw`, so they need no rule there. The databases listen only on the server itself. A firewall in your provider's control panel, such as a cloud firewall or security group, can stay off; if you turn it on, allow TCP ports 22 (SSH), 443 and 80. If you later open a database to the internet, OpenRDS enforces its own allowlist on that port, because `ufw` can't (see [step 10](#10-optional-allow-connections-from-the-internet)).
 
-**On a 2 GB server, add swap** so a busy moment doesn't run out of memory:
+**Check the memory:**
+
+```sh
+free -h
+```
+
+If the `total` in the **Mem** row is under 3 GB, add swap so a busy moment doesn't run out of memory:
 
 ```sh
 sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
 sudo mkswap /swapfile && sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+**Signing in with a password?** Use an SSH key instead. On your computer, make one if you don't have it yet (`ssh-keygen -t ed25519`), then copy it to the server once:
+
+```sh
+ssh-copy-id ubuntu@203.0.113.10
 ```
 
 ## 2. Install OpenRDS
@@ -90,31 +110,52 @@ The installer:
 1. Downloads OpenRDS into `~/openrds` with git, which Ubuntu includes (it offers to install git if it's missing).
 2. Offers to install Docker with Docker's official script if it's missing. Answer **Y**.
 3. Continues with `sudo` if your user can't use Docker yet. Enter your password if asked.
-4. Builds and starts OpenRDS. The first build takes a few minutes.
+4. Asks whether to open the console from your browser, at `https://` and your server's address. Press **Enter** for yes.
+5. Builds and starts OpenRDS. The first build takes a few minutes.
 
-When it finishes, it prints what to do next:
+```text
+==> Console address
+Open the console from your browser at https://203.0.113.10? [Y/n]
+```
+
+When it finishes, it prints the address and a **setup code**:
 
 ```text
 OpenRDS is running.
 
-  From your computer, open a tunnel and keep it running:
-      ssh -N -L 8080:127.0.0.1:8080 deploy@203.0.113.10
-  Then open http://127.0.0.1:8080 in your browser.
-  (On this server itself, the address is the same.)
+  Open https://203.0.113.10 in your browser.
+  Your browser warns once about the certificate, because the console made
+  its own. Choose Advanced, then continue to the site.
+  For a certificate browsers trust, add a domain under Settings → Domain and HTTPS.
+  Can't reach it? Allow TCP ports 443 and 80 in your provider's firewall.
 
-Open it now and create your administrator account.
+Open it now and create your administrator account with this setup code:
+
+  R4WN-8TQE-3KZB
 ```
 
 OpenRDS starts again by itself after the server restarts, and so do your databases.
 
+- **Prefer to keep the console private?** Answer **n**. It then listens only on the server itself, and you open it through an SSH tunnel ([see below](#keep-the-console-private)).
+- **Installing from a script?** Set `OPENRDS_PUBLIC=1` to open the console without the question, or `OPENRDS_PUBLIC=0` to keep it private: `curl -fsSL https://raw.githubusercontent.com/kerjakuyco/openrds/main/install.sh | OPENRDS_PUBLIC=1 sh`. With no terminal to ask, the console stays private.
+- **The server knows only a private address**, as behind some providers' NAT: the installer asks for its public IP address. `OPENRDS_PUBLIC_IP=198.51.100.7` gives it without asking.
+
 ## 3. Open the console
 
-The console is private: it only listens on the server itself, so nobody on the internet can reach it. You open it through an **SSH tunnel**, which forwards a port on your computer to the server.
+Open **https://203.0.113.10**, with your server's address, in your browser.
 
-On **your computer**, open a **new** terminal window and run the command the installer printed:
+The first time, the browser warns that the connection isn't private. The console made its own certificate, from your installation's own authority, which browsers don't know yet. Choose **Advanced** (**Show Details** in Safari), then continue to the site. The connection is encrypted all the same. For an address without the warning, such as `https://db.example.com`, give the console a domain later ([step 13](#13-optional-use-your-own-domain)).
+
+**Can't reach it?** If your provider has a firewall in its control panel, allow TCP ports 443 and 80 there. If another program used port 443 on the server, the installer chose 8443 instead and printed `https://203.0.113.10:8443`.
+
+### Keep the console private
+
+Answered **n**, or prefer it private? The console then listens only on the server itself, so nobody on the internet can reach it. You open it through an **SSH tunnel**, which forwards a port on your computer to the server.
+
+On **your computer**, open a **new** terminal window and run the command the installer printed, with the user and address you sign in with:
 
 ```sh
-ssh -N -L 8080:127.0.0.1:8080 deploy@203.0.113.10
+ssh -N -L 8080:127.0.0.1:8080 ubuntu@203.0.113.10
 ```
 
 It shows nothing and keeps running. That's normal; leave the window open while you use OpenRDS. Then open **http://127.0.0.1:8080** in your browser.
@@ -124,17 +165,25 @@ It shows nothing and keeps running. That's normal; leave the window open while y
 ```text
 Host openrds
   HostName 203.0.113.10
-  User deploy
+  User ubuntu
   LocalForward 8080 127.0.0.1:8080
 ```
 
+Change your mind later? On the server, `cd ~/openrds && OPENRDS_PUBLIC=1 sh install.sh` opens the console from the browser, and `OPENRDS_PUBLIC=0 sh install.sh` makes it private again. Databases, backups and accounts stay as they are.
+
 ## 4. Create your administrator account
 
-The first time, OpenRDS asks you to create the administrator account. Choose a username and a strong password. There's no token to find or paste.
+The first time, OpenRDS asks for the **setup code** the installer printed, then a username and a strong password for the administrator account.
 
-![Create your administrator account](images/setup.png)
+![Create your administrator account with the setup code](images/setup.png)
 
-Only the first visitor can do this, and only people with SSH access to your server can reach the console. So do it right after installing.
+Until that account exists, the setup code is the only way in, so a stranger who finds the address first can't claim your console. It stops working once the account exists, so do this right after installing. Lost the code? Print it again on the server:
+
+```sh
+cd ~/openrds && sudo docker compose exec openrds openrds setup-code
+```
+
+A private console doesn't ask for a code: only people with SSH access to the server reach it.
 
 ## 5. Create your first database
 
@@ -162,7 +211,7 @@ Open the database and choose **Connect**: it shows the connection string. Click 
 - **An app or tool on your computer:** open a tunnel to the database's port first, then use the same string. For example, for port 25432:
 
   ```sh
-  ssh -N -L 25432:127.0.0.1:25432 deploy@203.0.113.10
+  ssh -N -L 25432:127.0.0.1:25432 ubuntu@203.0.113.10
   ```
 
 - **An app on another server:** use a private network ([step 11](#11-optional-add-more-servers)) or open the database to that server's address ([step 10](#10-optional-allow-connections-from-the-internet)).
@@ -204,7 +253,7 @@ Under **Settings → Users**, click **Invite user**, choose a role and send the 
 
 ![Settings → Users: roles, invitations and status](images/users.png)
 
-Teammates open the link through their own SSH tunnel, like in [step 3](#3-open-the-console). Give each of them their own SSH user on the server.
+Teammates open the link in their browser. With a [private console](#keep-the-console-private), they open it through their own SSH tunnel instead, so give each of them their own SSH user on the server. To let only your team's addresses open the console at all, list them under **Settings → Security → Allowed addresses**.
 
 To keep someone to some databases, open their name and change **Database access**: for example, an operator who reaches only databases tagged `env=staging`. Scripts get their own **API tokens** under **Settings → Account**, each with a role and an expiry, instead of sharing the API key.
 
@@ -219,12 +268,12 @@ Then, under **Settings → Security**, you can require it for administrators or 
 By default, databases can't be reached from outside the server. If an app runs elsewhere, for example on a hosting platform, you can open one database to specific addresses:
 
 1. First turn on **Require TLS** on the database's **Settings** tab, so traffic is encrypted.
-2. On the **Connect** tab, under **Connectivity & security**, click **Edit network**, turn on **Public access**, choose a port, and add the IP addresses allowed to connect.
+2. On the **Connect** tab, under **Connectivity & security**, click **Edit network**, turn on **Public access**, choose a port, and add the IP addresses allowed to connect. **Add my address** adds the one you're browsing from.
 3. If your provider has its own firewall, for example a cloud firewall or security group, allow that port there too. You don't need a `ufw` rule.
 
 ![Network access with an allowlist](images/network.png)
 
-Only the addresses you list can connect; everything else is refused, and **Recent connection attempts** shows who tried. Docker bypasses host firewalls like `ufw`, which is why OpenRDS enforces the list itself.
+Only the addresses you list can connect; everything else is refused, and **Recent connection attempts** shows who tried. Docker bypasses host firewalls like `ufw`, which is why OpenRDS enforces the list itself. Apps connect to the console's address, or to its domain once you [add one](#13-optional-use-your-own-domain), on the port you chose: the **Connect** tab shows the whole string.
 
 ## 11. (Optional) Add more servers
 
@@ -243,6 +292,31 @@ The new server only needs SSH open to the console's server. OpenRDS finds the se
 - **Reach databases from your other servers** over a private network (your provider's VPC, WireGuard or Tailscale): turn on **Private access** under **Connect → Edit network**. Allow the database's port between the servers in your provider's firewall.
 - **Keep a copy on another server** with a read replica, and promote it if a server is lost.
 
+## 12. (Optional) Add more storage
+
+Running out of room? You don't need a bigger plan. Most providers sell extra disks you attach to the server: an OVHcloud additional disk, a Hetzner Volume, a DigitalOcean Volume or an Amazon EBS volume.
+
+1. **Attach it** to the server at your provider. Skip any option to format or mount it, and the format and mount steps in the provider's guide: OpenRDS does that.
+2. In the console, open **Servers**, then **Disks** on the server's card, and choose **Check again**. The new disk shows under **Found on this server**.
+3. Choose **Format and add**, and give it a name.
+
+![A server's disks: the system disk, two added disks with their databases, and a new disk ready to add](images/disks.png)
+
+Then pick that disk as the **Storage location** when you create a database, or move a database there under **Settings → Storage location → Move**. Need more later? Resize the disk at your provider: OpenRDS grows it while your databases keep running. [More about disks](guide.md#disks-and-storage).
+
+## 13. (Optional) Use your own domain
+
+With a domain, the console opens at an address such as `https://db.example.com`, with a certificate from Let's Encrypt that browsers trust, so the warning goes away. OpenRDS gets the certificate for free and renews it by itself.
+
+1. At your domain provider, add an **A record** for the name you want, such as `db`, that points at your server's IP address. With Cloudflare, turn its proxy off for this record (**DNS only**).
+2. Wait a few minutes. Then, in the console, open **Settings → Domain and HTTPS**, enter the domain and choose **Add domain**.
+
+![Settings → Domain and HTTPS: the console's address, its domain with a certificate from Let's Encrypt, and the built-in certificate](images/domain.png)
+
+The certificate usually arrives within a minute, and the page shows until when it's valid. From then on, alerts link to the domain, and connection strings for the internet use it. Database certificates name it from each database's next restart, for apps that check the server's name. The IP address keeps working, with the built-in certificate.
+
+If Let's Encrypt can't check the domain, the page says why and tries again later. Usually the A record doesn't point at the server yet, or a firewall blocks port 80. Fix it and choose **Try now**. [More about domains](guide.md#domain-and-https).
+
 ## Update OpenRDS
 
 When a new version is out, a dot appears beside **Settings** in the sidebar, and the dashboard suggests it. Open **Settings → Updates** to see what changed, then choose **Update now**. OpenRDS downloads the new version, builds it and restarts the console: a few minutes in all, and the page reconnects by itself. Your databases keep running the whole time, and if the new version doesn't start, OpenRDS goes back to the old one by itself. [More about updates](guide.md#updates).
@@ -253,7 +327,9 @@ You can also update on the server: run the install command again.
 curl -fsSL https://raw.githubusercontent.com/kerjakuyco/openrds/main/install.sh | sh
 ```
 
-It downloads the newest version into `~/openrds`, rebuilds the console and keeps your databases, backups and accounts. To update a copy you cloned yourself, run `git pull` and then `sh install.sh` in it. Installed OpenRDS before updates came to the console? Run the install command once more, and **Settings → Updates** works from then on.
+It downloads the newest version into `~/openrds`, rebuilds the console and keeps your databases, backups, accounts and the console's address, without asking again. To update a copy you cloned yourself, run `git pull` and then `sh install.sh` in it. Installed OpenRDS before updates came to the console? Run the install command once more, and **Settings → Updates** works from then on.
+
+Installed OpenRDS before the console could open from the browser? Run the install command with `OPENRDS_PUBLIC=1` once to open it: `curl -fsSL https://raw.githubusercontent.com/kerjakuyco/openrds/main/install.sh | OPENRDS_PUBLIC=1 sh`.
 
 ## Move to a new server
 
@@ -272,11 +348,14 @@ docker compose down -v
 
 ## Security checklist
 
-- Sign in with SSH keys and turn off password sign-in (`PasswordAuthentication no` in `/etc/ssh/sshd_config`).
-- Keep only SSH open in `ufw` and your provider's firewall.
+- Sign in with an SSH key, then turn off password sign-in. SSH uses the first value it reads, and cloud images often turn passwords on in a file under `/etc/ssh/sshd_config.d/`, so put yours first: `echo 'PasswordAuthentication no' | sudo tee /etc/ssh/sshd_config.d/00-no-passwords.conf`, then `sudo systemctl restart ssh`. `sudo sshd -T | grep -i ^passwordauthentication` should say `no`. Keep your session open until a new one signs in with your key.
+- Allow only SSH in `ufw`. In your provider's firewall, allow SSH, plus 443 and 80 while the console opens from the browser.
+- Create the administrator account right after installing. Until then, the setup code guards the console.
+- Give the console a [domain](#13-optional-use-your-own-domain), so browsers trust its certificate and nobody gets used to clicking through a warning.
+- If your team works from known addresses, let only those open the console, under **Settings → Security → Allowed addresses**. Or keep the console [private](#keep-the-console-private), behind SSH.
 - Keep Ubuntu's automatic security updates on (`unattended-upgrades`, on by default), and restart when `apt` asks.
 - Install new versions of OpenRDS from **Settings → Updates** when a dot shows beside **Settings**.
-- Give each person their own OpenRDS account and SSH user, with the smallest role that works, and limit their **Database access** to the databases they work on.
+- Give each person their own OpenRDS account, with the smallest role that works, and limit their **Database access** to the databases they work on. With a private console, give each their own SSH user too.
 - Give each script its own API token with the smallest role and the shortest life that works, rather than the shared API key. If the API key leaks, **Rotate key** under **Settings → Security**.
 - Turn on two-factor sign-in for your account, and require it for administrators under **Settings → Security**.
 - Under **Settings → Security**, sign people out when idle, and keep the audit log as long as your policy asks.
@@ -287,12 +366,22 @@ docker compose down -v
 
 ## Troubleshooting
 
-**The browser can't open http://127.0.0.1:8080.** Make sure the tunnel from step 3 is still running, and that you used the same port in the tunnel and the address.
+**The browser can't open the console.** Use the address the installer printed, with `https://`. If your provider has a firewall in its control panel, allow TCP ports 443 and 80 there. Check that OpenRDS runs with `cd ~/openrds && sudo docker compose ps`. With a private console, make sure the tunnel from [step 3](#keep-the-console-private) is still running, and that you used the same port in the tunnel and the address.
 
-**Port 8080 is already used on my computer.** Tunnel through another local port and open that instead:
+**The browser says the connection isn't private.** At the server's IP address, that's expected: the console made its own certificate. Choose **Advanced**, then continue to the site, or [add a domain](#13-optional-use-your-own-domain). If it says so at your domain, the domain's certificate hasn't arrived yet: **Settings → Domain and HTTPS** says why.
+
+**Let's Encrypt didn't give a certificate.** **Settings → Domain and HTTPS** shows its reason. Check that the domain's A record points at the server's IP address (with Cloudflare, turn its proxy off for the record), and that your provider's firewall allows port 80, which Let's Encrypt checks. Then choose **Try now**. If another program on the server uses port 80, such as a web server, stop it and run the installer again.
+
+**The setup page asks for a code I don't have.** The installer printed it. Print it again on the server:
 
 ```sh
-ssh -N -L 9090:127.0.0.1:8080 deploy@203.0.113.10
+cd ~/openrds && sudo docker compose exec openrds openrds setup-code
+```
+
+**Port 8080 is already used on my computer.** With a private console, tunnel through another local port and open that instead:
+
+```sh
+ssh -N -L 9090:127.0.0.1:8080 ubuntu@203.0.113.10
 ```
 
 Then open http://127.0.0.1:9090.
@@ -301,7 +390,7 @@ Then open http://127.0.0.1:9090.
 
 **I'm signed out too often.** An admin can change **Sign out after** and **Sign out when idle for** under **Settings → Security**. Sensitive actions, such as revealing a password, ask for your password again after 15 minutes either way.
 
-**I forgot the administrator password.** On the server, run this and open the link it prints, through your tunnel:
+**I forgot the administrator password.** On the server, run this and open the link it prints (through your tunnel, with a private console):
 
 ```sh
 cd ~/openrds && sudo docker compose exec openrds openrds reset-password YOUR_USERNAME
@@ -319,7 +408,7 @@ cd ~/openrds && sudo docker compose exec openrds openrds reset-two-factor YOUR_U
 
 **A database won't start, or keeps restarting.** Check its **Logs** tab and **Events**. "Out of memory" means it needs a higher memory limit: change it under **Settings → Instance size**. A port in use by another program needs another port.
 
-**Disk space is running low.** Backups stop before they fill the disk, so your databases keep running. Delete old snapshots or shorten retention. For more room, attach a volume at your provider, add it on the server's **Disks** page and move databases to it, or resize a volume you added: OpenRDS grows it while databases run. Connect backup storage to keep copies elsewhere.
+**Disk space is running low.** Backups stop before they fill the disk, so your databases keep running. Delete old snapshots or shorten retention. For more room, [add a disk](#12-optional-add-more-storage) and move databases to it, or resize a volume you added: OpenRDS grows it while databases run. Connect backup storage to keep copies elsewhere.
 
 **A disk says "Not attached" or "Not mounted".** Its databases don't start until it's back. If the volume was detached, attach it again at your provider, under any device name. OpenRDS mounts it within 5 minutes, or at once with **Mount now** on the Disks page, and starts its databases.
 

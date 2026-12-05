@@ -39,8 +39,9 @@ The console is plain HTML, CSS and JavaScript modules embedded in the binary, so
 
 | Path | What it does |
 | --- | --- |
-| `main.go`, `cli.go` | Startup, configuration and the `openrds` maintenance commands (`api-key`, `rotate-api-key`, `reset-password`, `reset-two-factor`, `version`, `gateway`, `update-run`) |
+| `main.go`, `cli.go` | Startup, configuration and the `openrds` maintenance commands (`api-key`, `rotate-api-key`, `reset-password`, `reset-two-factor`, `setup-code`, `version`, `gateway`, `update-run`) |
 | `api.go`, `auth.go` | HTTP routes, roles, sign-in and asking for the password again before sensitive actions |
+| `public.go`, `site.go`, `acme.go`, `web/site.mjs` | The console on the internet: its HTTPS and port 80 listeners, the built-in certificate, the setup code, the domain on Settings → Domain and HTTPS, and a standard-library ACME client (RFC 8555) that gets and renews the domain's certificate from Let's Encrypt |
 | `sessions.go` | Server-side sessions: their limits, idle sign-out, devices and signing out |
 | `policy.go`, `web/policies.mjs` | Security settings: password rules, the two-factor requirement, session limits, the console allowlist and trusted proxies |
 | `twofactor.go`, `totp.go`, `qr.go`, `web/twofactor.mjs` | Two-factor sign-in: the second step of a sign-in, setup and recovery codes, authenticator codes (RFC 6238) and the QR code encoder |
@@ -112,6 +113,8 @@ NODE_PATH=/tmp/openrds-ui/node_modules node scripts/ui-smoke.cjs
 `scripts/ui-smoke.cjs` drives Chrome on desktop and mobile: first-run setup, creating a database from the dashboard through the four create steps, every tab, settings changed in place, the maintenance window, a snapshot and a restore drill, modify and reboot, backup storage with encryption and its recovery key, alarms, the restore form, events and themes, the settings menu and old addresses that lead into it, security settings, the audit log and the Updates page, bulk tags and snapshots from the list, a viewer who accepts an invitation in a second browser and sees only the settings meant for them, that viewer's page and their access limited to a tag, a personal API token made, used and revoked, two-factor sign-in, and on a phone the database cards with Select, the tabs that stay on screen and the create steps' bottom bar. On a fresh installation it creates the first administrator account; with accounts already there, it signs in through an invitation made with the API key. CI runs it after `scripts/smoke.py` on the same installation.
 
 Disk features act on block devices, so their tests read fixtures of `lsblk` and friends (`disks_test.go`). To try them for real without going near a real disk, use loop devices on a test machine or the Docker Desktop VM: with `OPENRDS_DISK_TEST_LOOPS=/var/lib/openrds-test`, loop devices backed by files in that folder count as disks, `OPENRDS_DISK_TEST_FSTAB` gives the helper another fstab, and `OPENRDS_DISK_TEST_ROOT` mounts disks somewhere other than `/mnt/openrds` (Docker Desktop shares `/var/lib` with containers, not `/mnt`). Formatting asks the helper to check the device again first, and erasing needs the device's name typed.
+
+The console's HTTPS has no outside dependency in tests: `acme_test.go` runs a strict fake ACME server, and `site_test.go` a fake DNS. To try the whole flow against a test CA such as [Pebble](https://github.com/letsencrypt/pebble), set `OPENRDS_PUBLIC_URL`, `OPENRDS_HTTPS_LISTEN` and `OPENRDS_HTTP_LISTEN`, point `OPENRDS_ACME_DIRECTORY` at its directory URL, and give `OPENRDS_ACME_CA` the PEM file of the CA that signs its HTTPS. The installer's public step only runs on Linux; on another system it leaves the console private.
 
 ## Guidelines
 
