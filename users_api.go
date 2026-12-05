@@ -60,27 +60,50 @@ type sessionReply struct {
 	PasswordMinLength int        `json:"passwordMinLength"` // for the hint beside a new password
 }
 
+// What the routes before sign-in share.
+type signInFlow struct {
+	m *manager
+	a auth
+}
+
+// The audit entries of routes that run before anyone is signed in.
+func (f signInFlow) record(r *http.Request, who *identity, action, target, result, detail string) {
+	ctx := r.Context()
+	if who != nil {
+		ctx = withIdentity(ctx, *who)
+	}
+	f.m.audit.add(auditFrom(ctx, action, target, result, detail))
+}
+
+// A new sign-in in this browser ends the session it had.
+func (f signInFlow) signIn(w http.ResponseWriter, r *http.Request, u *user) error {
+	if old, ok := f.a.identify(r); ok && old.Session != "" {
+		f.a.sessions.end(old.Session)
+	}
+	return f.a.startSession(w, r, u)
+}
+
+// code: the failure that locked the username was a wrong two-factor code
+// after the right password.
+func (f signInFlow) lockAlert(username, address string, code bool) {
+	detail := fmt.Sprintf("%d wrong passwords in a row, the last from %s. OpenRDS refuses this username for a while.", lockoutAfter, orUnknown(address))
+	if code {
+		detail = fmt.Sprintf("%d failed sign-ins in a row, the last with the right password but a wrong two-factor code, from %s. "+
+			"Someone there knows the password: change it. OpenRDS refuses this username for a while.", lockoutAfter, orUnknown(address))
+	}
+	f.m.securityAlert("lock\x00"+username, "Sign-ins locked for "+username, detail)
+}
+
+// The answer to the right password when the account has two-factor sign-in
+// on: the browser sends the token back with the code.
+func (f signInFlow) askCode(w http.ResponseWriter, u user) {
+	sendJSON(w, 200, map[string]any{"twoFactor": true, "challenge": f.a.accounts.challenge(u), "username": u.Username, "name": u.Name})
+}
+
 // Sign-in, first-run setup, invitations, sessions and account management.
 func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manager, a auth) {
-	// The audit entries of routes that run before anyone is signed in.
-	record := func(r *http.Request, who *identity, action, target, result, detail string) {
-		ctx := r.Context()
-		if who != nil {
-			ctx = withIdentity(ctx, *who)
-		}
-		m.audit.add(auditFrom(ctx, action, target, result, detail))
-	}
-	// A new sign-in in this browser ends the session it had.
-	signIn := func(w http.ResponseWriter, r *http.Request, u *user) error {
-		if old, ok := a.identify(r); ok && old.Session != "" {
-			a.sessions.end(old.Session)
-		}
-		return a.startSession(w, r, u)
-	}
-	lockAlert := func(username, address string) {
-		m.securityAlert("lock\x00"+username, "Sign-ins locked for "+username,
-			fmt.Sprintf("%d wrong passwords in a row, the last from %s. OpenRDS refuses this username for a while.", lockoutAfter, orUnknown(address)))
-	}
+	flow := signInFlow{m, a}
+	record, signIn := flow.record, flow.signIn
 
 	// Public: what the sign-in page needs before anyone is signed in.
 	mux.Handle("GET /api/status", endpoint(func(w http.ResponseWriter, r *http.Request) error {
@@ -103,7 +126,7 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 			record(r, nil, "Create administrator account", typedName(body.Username), resultOf(errorStatus(err)), describe(err))
 			return err
 		}
-		id := identityOf(u)
+		id := a.person(u)
 		m.noteUser(withIdentity(r.Context(), id), u.Username, "Create administrator account", "")
 		record(r, &id, "Create administrator account", u.Username, "success", "")
 		if err := signIn(w, r, &u); err != nil {
@@ -143,11 +166,15 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 				record(r, nil, "Sign in", name, "failure", outcome.reason)
 			}
 			if outcome.locked {
-				lockAlert(name, info.IP)
+				flow.lockAlert(name, info.IP, false)
 			}
 			return err
 		}
-		id := identityOf(u)
+		if u.TwoFactor != nil {
+			flow.askCode(w, u)
+			return nil
+		}
+		id := a.person(u)
 		record(r, &id, "Sign in", u.Username, "success", "")
 		if err := signIn(w, r, &u); err != nil {
 			return err
@@ -182,9 +209,13 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 			}
 			return err
 		}
-		id := identityOf(u)
+		id := a.person(u)
 		m.noteUser(withIdentity(r.Context(), id), u.Username, "Set account password", "")
 		record(r, &id, action, u.Username, "success", "")
+		if u.TwoFactor != nil { // a reset link alone doesn't pass the second step
+			flow.askCode(w, u)
+			return nil
+		}
 		if err := signIn(w, r, &u); err != nil {
 			return err
 		}
@@ -230,7 +261,7 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 			}
 		} else if outcome, err := a.accounts.verify(id.ID, body.Password, info.IP); err != nil {
 			if outcome.locked {
-				lockAlert(id.Username, info.IP)
+				flow.lockAlert(id.Username, info.IP, false)
 			}
 			return err
 		}
@@ -367,7 +398,7 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 		u, err := a.accounts.rename(id.ID, body.Name)
 		if err == nil {
 			noteAudit(r.Context(), u.Username, "Display name: "+u.Name)
-			sendJSON(w, 200, identityOf(u))
+			sendJSON(w, 200, a.person(u))
 		}
 		return err
 	})
@@ -386,7 +417,7 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 		info := requestInfoFrom(r.Context())
 		u, outcome, err := a.accounts.changePassword(id.ID, body.Current, body.Password, info.IP)
 		if outcome.locked {
-			lockAlert(id.Username, info.IP)
+			flow.lockAlert(id.Username, info.IP, false)
 		}
 		if err != nil {
 			return err
@@ -445,4 +476,5 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})
+	twoFactorRoutes(mux, add, m, a, flow)
 }

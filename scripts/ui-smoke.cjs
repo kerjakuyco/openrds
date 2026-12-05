@@ -1,7 +1,7 @@
 // Run against an installed test workspace with playwright-core on NODE_PATH.
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { randomBytes } = require("node:crypto");
+const { randomBytes, createHmac } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { createServer } = require("node:net");
 const path = require("node:path");
@@ -13,12 +13,36 @@ const token = compose("exec", "-T", "openrds", "openrds", "api-key");
 const name = `ui-${randomBytes(5).toString("hex")}`;
 const admin = { username: `ci-${randomBytes(4).toString("hex")}`, password: randomBytes(12).toString("hex") };
 const viewer = { username: `${admin.username}-v`, password: randomBytes(12).toString("hex") };
+const second = { username: `${admin.username}-2`, password: randomBytes(12).toString("hex") };
 // An S3-compatible gateway for backup storage, on the control plane's network.
 const gateway = { name: `ui-s3-${randomBytes(4).toString("hex")}`, secret: randomBytes(16).toString("hex"), bucket: "openrds-ui" };
 async function api(resource, method = "GET", body) { // authenticated with the API key
   const res = await fetch(`${base}/api/${resource}`, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
   assert.ok(res.ok, `${method} ${resource} returned ${res.status}`);
   return res.status === 204 ? null : res.json();
+}
+// Delete for the cleanup, after any operation still running on it, such as
+// the base backup a database takes by itself after an upgrade.
+async function remove(resource) {
+  for (let tries = 1; ; tries++) {
+    const res = await fetch(`${base}/api/${resource}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
+    if (res.ok || res.status !== 409 || tries === 60) return assert.ok(res.ok, `DELETE ${resource} returned ${res.status}`);
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+}
+// The code an authenticator app shows (RFC 6238), steps ahead of now.
+function totp(secret, ahead = 0) {
+  let bits = 0, value = 0;
+  const key = [];
+  for (const c of secret.replace(/\s/g, "")) {
+    value = (value << 5) | "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c);
+    bits += 5;
+    if (bits >= 8) { key.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + ahead));
+  const mac = createHmac("sha1", Buffer.from(key)).update(msg).digest();
+  return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1000000).padStart(6, "0");
 }
 async function freePort() {
   const s = createServer();
@@ -524,6 +548,54 @@ async function run() {
     await guest.getByText("Viewers can’t see passwords", { exact: false }).waitFor();
     await other.close();
     await page.getByRole("cell", { name: /CI Viewer/ }).first().waitFor();
+    assert.ok(await page.locator(".table-wrap").first().evaluate(w => w.scrollWidth <= w.clientWidth), "the users table fits beside the settings menu");
+
+    // Two-factor sign-in: set up from the account page, then a code after the password.
+    await settingsMenu.getByRole("link", { name: "Account", exact: true }).click();
+    const twoFactor = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Two-factor sign-in" }) });
+    await twoFactor.getByRole("button", { name: "Set up" }).click();
+    const enroll = page.getByRole("dialog", { name: "Set up two-factor sign-in" });
+    const secret = (await enroll.locator(".tf-setup pre").textContent()).trim();
+    assert.match(await enroll.getByRole("link", { name: "Open in authenticator app", includeHidden: true }).getAttribute("href"), /^otpauth:\/\/totp\/OpenRDS:/);
+    await enroll.getByLabel("Enter the 6-digit code it shows").fill(totp(secret));
+    const codes = page.getByRole("dialog", { name: "Save your recovery codes" });
+    await codes.getByText("Two-factor sign-in is on.", { exact: false }).waitFor();
+    assert.equal(await codes.locator(".recovery-codes li").count(), 10);
+    assert.ok(await codes.getByRole("button", { name: "Done" }).isDisabled(), "the codes stay until saved");
+    await codes.getByLabel("I saved my recovery codes").check();
+    await codes.getByRole("button", { name: "Done" }).click();
+    await twoFactor.getByText("10 of 10 left").waitFor();
+    await page.locator("#account button").first().click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    await page.getByLabel("Username", { exact: true }).fill(admin.username);
+    await page.getByLabel("Password", { exact: true }).fill(admin.password);
+    await page.getByRole("button", { name: /Sign in/ }).click();
+    await page.getByRole("heading", { name: "Enter your code" }).waitFor();
+    await page.getByLabel("Code from your authenticator app").fill(totp(secret, 1));
+    await twoFactor.getByText("10 of 10 left").waitFor(); // back where the session ended
+    // Required for administrators: one without it sets it up before anything else.
+    const invited = await api("users", "POST", { username: second.username, name: "CI Second Admin", role: "admin" });
+    await page.goto(`${base}/#/settings/security`);
+    const requirement = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Two-factor sign-in" }) });
+    await requirement.getByLabel("Require it for", { exact: true }).selectOption("admins");
+    await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/security") && r.request().method() === "PUT" && r.ok()),
+      requirement.getByRole("button", { name: "Save" }).click()]);
+    const third = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const newcomer = await third.newPage();
+    newcomer.on("pageerror", err => errors.push(`second admin: ${err.message}`));
+    await newcomer.goto(`${base}/#/invite/${invited.secret}`);
+    await newcomer.getByLabel("Choose a password", { exact: true }).fill(second.password);
+    await newcomer.getByLabel("Confirm password", { exact: true }).fill(second.password);
+    await newcomer.getByRole("button", { name: "Create my account" }).click();
+    await newcomer.getByRole("heading", { name: "Set up two-factor sign-in" }).waitFor();
+    await newcomer.getByLabel("Enter the 6-digit code it shows").fill(totp((await newcomer.locator(".tf-setup pre").textContent()).trim()));
+    await newcomer.getByLabel("I saved my recovery codes").check();
+    await newcomer.getByRole("button", { name: "Done" }).click();
+    await newcomer.locator(".dash-hero h1").waitFor();
+    await third.close();
+    await requirement.getByLabel("Require it for", { exact: true }).selectOption("off");
+    await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/security") && r.request().method() === "PUT" && r.ok()),
+      requirement.getByRole("button", { name: "Save" }).click()]);
 
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
@@ -544,16 +616,18 @@ async function run() {
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await page.getByRole("heading", { name: "Open your workspace" }).waitFor();
     assert.deepEqual(errors, []);
-    console.log("Browser: first-run setup, create with parameters and tags, overview, maintenance window and engine patches, restore drill, backup encryption and its recovery key, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, settings menu, backups tabs, servers, notifications, security settings, audit log, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, invite and viewer role, mobile layout and sign out passed.");
+    console.log("Browser: first-run setup, create with parameters and tags, overview, maintenance window and engine patches, restore drill, backup encryption and its recovery key, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, settings menu, backups tabs, servers, notifications, security settings, audit log, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, invite and viewer role, two-factor sign-in and its requirement, mobile layout and sign out passed.");
   } finally {
     await browser.close();
     if ((await api("storage")).bucket === gateway.bucket) await api("storage", "DELETE");
     try { execFileSync("docker", ["rm", "-f", gateway.name], { stdio: "ignore" }); } catch { /* never started */ }
     try { compose("exec", "-T", "openrds", "rm", "-f", "/var/lib/openrds/backup-keys.json"); } catch { /* no keys */ }
     for (const rule of (await api("alarms")).rules) if ((rule.databases || []).includes(name)) await api(`alarms/${rule.id}`, "DELETE");
-    for (const db of await api("instances")) if (db.name === name) await api(`instances/${name}`, "DELETE");
+    for (const db of await api("instances")) if (db.name === name) await remove(`instances/${name}`);
     for (const b of await api("backups")) if (b.name === name) await api(`backups/${b.id}`, "DELETE");
-    for (const u of await api("users")) if ([admin.username, viewer.username].includes(u.username)) await api(`users/${u.id}`, "DELETE");
+    const rules = (await api("security")).settings;
+    if (rules.requireTwoFactor !== "off") await api("security", "PUT", { ...rules, requireTwoFactor: "off" });
+    for (const u of await api("users")) if ([admin.username, viewer.username, second.username].includes(u.username)) await api(`users/${u.id}`, "DELETE");
   }
 }
 run().catch(err => { console.error(err); process.exitCode = 1; });

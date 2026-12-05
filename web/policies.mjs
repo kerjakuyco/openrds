@@ -10,6 +10,7 @@ const LENGTHS = [10, 12, 14, 16, 20].map(n => [n, `${n} characters`]);
 const HOURS = [[1, "1 hour"], [4, "4 hours"], [8, "8 hours"], [12, "12 hours"], [24, "1 day"], [72, "3 days"], [168, "1 week"]];
 const IDLE = [[0, "Never"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [120, "2 hours"], [240, "4 hours"], [480, "8 hours"]];
 const KEEP = [[90, "90 days"], [180, "180 days"], [365, "1 year"], [730, "2 years"], [1095, "3 years"], [1825, "5 years"]];
+const REQUIRE = [["off", "No one: each person decides"], ["admins", "Administrators"], ["everyone", "Everyone"]];
 
 // The choices, plus the current value when the API set another.
 const choices = (options, value, label) => options.some(([v]) => v === value) ? options
@@ -36,12 +37,12 @@ export function securityView() {
   let view = null, facts = null;
 
   const glance = () => {
-    const s = view.settings;
+    const s = view.settings, tf = view.twoFactor;
     return panel("At a glance", {}, keyValues([
       ["Signed in now", `${plural(view.signedIn, "person", "people")} · ${plural(view.sessions, "session")}`],
       ["You connect from", view.you?.ip || "Unknown"],
       ["Allowed addresses", s.consoleAllowlist.length ? plural(s.consoleAllowlist.length, "address", "addresses") : "Anyone"],
-      ["Audit log kept", labelOf(KEEP, s.auditRetentionDays, `${s.auditRetentionDays} days`)],
+      ["Two-factor sign-in", tf ? `${tf.on} of ${plural(tf.people, "person", "people")}` : "—"],
     ], "cols-4"));
   };
 
@@ -84,12 +85,21 @@ export function securityView() {
       alertBox("Through an SSH tunnel, everyone shows as one Docker address.", "info"),
     ], "Save", () => save({ consoleAllowlist: allow.value(), trustedProxies: proxies.value.split(/[\s,]+/).filter(Boolean) }));
 
+    const tf = view.twoFactor;
+    const require = select(REQUIRE, s.requireTwoFactor || "off");
+    const twoFactor = formPanel("Two-factor sign-in", "A code from an app after the password.", [
+      field("Require it for", require, { hint: "Anyone without it sets it up before going on.",
+        explain: "People turn it on under Account. Anyone signed in without it sets it up at their next click." }),
+      tf ? h("p", { class: "muted note-line" }, icon("shield"), h("span", null, `${tf.on} of ${plural(tf.people, "person", "people")} use it`,
+        tf.admins ? `, ${tf.adminsOn} of ${plural(tf.admins, "admin")}.` : ".")) : null,
+    ], "Save", () => save({ requireTwoFactor: require.value }));
+
     const keep = select(choices(KEEP, s.auditRetentionDays, n => `${n} days`), s.auditRetentionDays);
     const audit = formPanel("Audit log", "Who did what, and from where.", [
       field("Keep entries for", keep, { hint: "Older months are deleted." }),
     ], "Save", () => save({ auditRetentionDays: Number(keep.value) }));
 
-    el.replaceChildren(head, facts, h("div", { class: "tab-grid" }, passwords, sessions), h("div", { class: "tab-grid" }, access, audit));
+    el.replaceChildren(head, facts, h("div", { class: "tab-grid" }, passwords, twoFactor), h("div", { class: "tab-grid" }, sessions, audit), access);
   }
 
   api("security").then(render, (err) => el.replaceChildren(head, panel("Security", {}, empty("error", "Could not load settings", err.message))));

@@ -1,6 +1,7 @@
 // The signed-in person's own account.
 import { h, icon, api, panel, keyValues, alertBox, setAlert, toast, avatar, ROLES, nextId, modal, dataTable, empty, chip, ago, when, btn } from "./lib.mjs";
 import { state, subscribe } from "./store.mjs";
+import { twoFactorPanel } from "./twofactor.mjs";
 
 export function passwordField(label, { autocomplete = "new-password", hint = "" } = {}) {
   const input = h("input", { type: "password", id: nextId("pw"), autocomplete, required: true, maxlength: "128" });
@@ -118,7 +119,8 @@ export function accountView({ onIdentity }) {
           [current, next, again].forEach(f => { f.input.value = ""; });
           sessions.reload();
           return "Password changed. Other sessions were signed out.";
-        })),
+        }),
+        twoFactorPanel(me, { onIdentity })),
       sessions);
   }
   render();

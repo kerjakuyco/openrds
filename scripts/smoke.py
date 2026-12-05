@@ -3,12 +3,14 @@
 import base64
 import datetime
 import hashlib
+import hmac
 import http.cookiejar
 import json
 import os
 import secrets
 import socket
 import ssl
+import struct
 import subprocess
 import time
 import urllib.error
@@ -996,6 +998,85 @@ def exercise_accounts():
             api(f"users/{user_id}", "DELETE")
 
 
+def totp(secret, step):
+    """The code an authenticator app shows at a 30-second step (RFC 6238)."""
+    secret = secret.replace(" ", "")
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    mac = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    off = mac[-1] & 15
+    return "%06d" % ((struct.unpack(">I", mac[off:off + 4])[0] & 0x7FFFFFFF) % 1000000)
+
+
+def exercise_two_factor():
+    suffix = secrets.token_hex(3)
+    name, password = f"smoke-2fa-{suffix}", f"two-factor-{suffix}-password"
+    created = []
+
+    def invited(username, role):
+        invite = api("users", "POST", {"username": username, "name": "Smoke two-factor", "role": role})
+        created.append(invite["user"]["id"])
+        person = browser()
+        assert person(f"invites/{invite['secret']}", "POST", {"password": password})[0] == 200
+        return person
+
+    rules = api("security")["settings"]
+    try:
+        person = invited(name, "operator")
+        code, setup = person("account/two-factor", "POST")
+        assert code == 200 and setup["qr"]["size"] >= 21 and setup["uri"].startswith("otpauth://totp/OpenRDS:"), setup
+        secret = setup["secret"]
+        first = int(time.time()) // 30
+        valid = {totp(secret, first + d) for d in (-1, 0, 1)}
+        wrong = next(c for c in ("000000", "111111", "222222") if c not in valid)
+        assert person("account/two-factor/confirm", "POST", {"code": wrong})[0] == 400
+        code, done = person("account/two-factor/confirm", "POST", {"code": totp(secret, first)})
+        assert code == 200 and len(done["recoveryCodes"]) == 10 and done["identity"]["twoFactor"], done
+
+        # The password starts no session; the code does, once.
+        returning = browser()
+        code, reply = returning("session", "POST", {"username": name, "password": password})
+        assert code == 200 and reply["twoFactor"] and len(reply["challenge"]) == 64, reply
+        assert returning("session")[0] == 401
+        assert returning("session/two-factor", "POST", {"challenge": reply["challenge"], "code": totp(secret, first)})[0] == 401
+        later = max(first + 1, int(time.time()) // 30)
+        code, me = returning("session/two-factor", "POST", {"challenge": reply["challenge"], "code": totp(secret, later)})
+        assert code == 200 and me["username"] == name and returning("session")[1]["twoFactor"], me
+
+        # A recovery code works once.
+        other = browser()
+        reply = other("session", "POST", {"username": name, "password": password})[1]
+        assert other("session/two-factor", "POST", {"challenge": reply["challenge"], "recoveryCode": done["recoveryCodes"][0].upper()})[0] == 200
+        reply = other("session", "POST", {"username": name, "password": password})[1]
+        assert other("session/two-factor", "POST", {"challenge": reply["challenge"], "recoveryCode": done["recoveryCodes"][0]})[0] == 401
+
+        # Required for everyone: an account without it can only set it up.
+        # The API key, which the rest of this test uses, is never asked.
+        api("security", "PUT", {**rules, "requireTwoFactor": "everyone"})
+        newcomer = invited(f"smoke-2fa-new-{suffix}", "viewer")
+        assert newcomer("session")[1]["mustEnroll"] and newcomer("instances")[0] == 403
+        assert newcomer("account/two-factor", "POST")[0] == 200
+        api("security", "PUT", rules)
+        assert newcomer("instances")[0] == 200
+
+        # The command line resets it for someone who lost phone and codes.
+        assert next(u for u in api("users") if u["username"] == name)["twoFactor"]
+        out = cli("docker", "compose", "exec", "-T", "openrds", "openrds", "reset-two-factor", name)
+        assert f"off for {name}" in out, out
+        assert not next(u for u in api("users") if u["username"] == name)["twoFactor"]
+        assert browser()("session", "POST", {"username": name, "password": password})[1]["username"] == name
+
+        audit = api(f"audit?q={name}&limit=100")["items"]
+        actions = {e["action"] for e in audit}
+        assert {"Start two-factor setup", "Turn on two-factor sign-in", "Reset user’s two-factor sign-in"} <= actions, actions
+        assert any(e["action"] == "Sign in" and e.get("detail") == "With a recovery code, 9 left" for e in audit), audit
+        assert any(e["action"] == "Sign in" and e["result"] == "failure" and e.get("detail") == "Wrong recovery code" for e in audit), audit
+        print("two-factor sign-in: setup, codes, recovery codes, requirement, reset and audit passed", flush=True)
+    finally:
+        api("security", "PUT", rules)
+        for user_id in created:
+            api(f"users/{user_id}", "DELETE")
+
+
 def exercise_updates():
     # The console knows the commit it was built from and looks for newer ones;
     # a smoke test never starts an update.
@@ -1012,6 +1093,7 @@ def exercise_updates():
 
 if __name__ == "__main__":
     exercise_accounts()
+    exercise_two_factor()
     exercise_updates()
     exercise_patches()
     host = api("host")

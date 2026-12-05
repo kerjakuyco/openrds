@@ -1,5 +1,5 @@
 // Sign-in, the workspace shell and the hash router.
-import { h, icon, api, onUnauthorized, onConfirm, setAlert, empty, modal, ApiError } from "./lib.mjs";
+import { h, icon, api, onUnauthorized, onConfirm, onEnroll, setAlert, empty, modal, ApiError } from "./lib.mjs";
 import { state, sync, startPolling, reset, subscribe, operations, loadEngines, setMe, can, markEventsSeen } from "./store.mjs";
 import { dashboardView } from "./dashboard.mjs";
 import { databasesView } from "./databases.mjs";
@@ -18,7 +18,7 @@ import { updatesView } from "./updates.mjs";
 import { startView } from "./start.mjs";
 import { inSettings, settingsSections } from "./settings-hub.mjs";
 import { serversView } from "./servers.mjs";
-import { renderAuth } from "./auth.mjs";
+import { renderAuth, renderEnroll } from "./auth.mjs";
 import { initNav } from "./nav.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -151,7 +151,8 @@ function onIdentity(id) {
   sync();
 }
 
-async function showAuth(mode, extra = {}) {
+// From the workspace back to the screens before it.
+function leaveWorkspace() {
   state.signedIn = false;
   reset();
   nav.reset();
@@ -160,8 +161,21 @@ async function showAuth(mode, extra = {}) {
   $("content").replaceChildren();
   $("app").hidden = $("boot").hidden = true;
   $("login").hidden = false;
+}
+
+async function showAuth(mode, extra = {}) {
+  leaveWorkspace();
   await renderAuth($("auth-panel"), { mode, ...extra, done: showWorkspace });
 }
+
+// The security settings require two-factor sign-in and this account hasn't
+// set it up: that comes before anything else. Also when an admin requires it
+// while someone is signed in.
+async function showEnroll(me) {
+  leaveWorkspace();
+  await renderEnroll($("auth-panel"), { me, done: showWorkspace, signOut });
+}
+onEnroll(() => { if (state.signedIn && state.me) showEnroll(state.me); });
 
 async function showLogin(message = "") {
   let setup = false;
@@ -191,6 +205,7 @@ onConfirm(() => new Promise((resolve, reject) => {
 }));
 
 async function showWorkspace(id) {
+  if (id.mustEnroll) { showEnroll(id); return; }
   setMe(id);
   state.signedIn = true;
   $("auth-panel").replaceChildren(); // drop the sign-in forms, including any typed token

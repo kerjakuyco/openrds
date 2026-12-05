@@ -108,6 +108,10 @@ export class ApiError extends Error {
 }
 let unauthorized = () => {};
 export const onUnauthorized = (fn) => { unauthorized = fn; };
+// The security settings require two-factor sign-in and this account hasn't
+// set it up: the app shows the setup.
+let enrollRequired = () => {};
+export const onEnroll = (fn) => { enrollRequired = fn; };
 
 // Sensitive actions ask for the password again when it was last entered a
 // while ago. The app shows the dialog; every request waits on the same one.
@@ -142,6 +146,7 @@ export async function api(path, { method = "GET", body, token, background = fals
     let message, code = "";
     try { ({ error: message, code = "" } = await res.json()); } catch { /* a proxy page rather than JSON */ }
     if (res.status === 401) unauthorized();
+    if (res.status === 403 && code === "enroll") enrollRequired();
     if (res.status === 403 && code === "confirm" && retry && !background) {
       await confirmIdentity();
       return api(path, { method, body, token, retry: false });

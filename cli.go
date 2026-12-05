@@ -22,6 +22,11 @@ directory:
       Print a one-time link that lets the account choose a new password,
       for example when the only administrator has forgotten theirs.
 
+  docker compose exec openrds openrds reset-two-factor <username>
+      Turn off two-factor sign-in for an account that lost its phone and
+      its recovery codes. It signs in with its password, then sets it up
+      again.
+
   docker compose exec openrds openrds api-key
       Print the API key that scripts send as "Authorization: Bearer <key>".
 
@@ -44,6 +49,20 @@ func command(args []string, out, errOut io.Writer) int {
 			if link, err = resetPassword(localURL(), key, args[1], publicURL()); err == nil {
 				fmt.Fprintf(out, "Send this one-time link to %s. It works once and expires in 72 hours:\n\n  %s\n\n"+
 					"If you are not on the VPS, open it through an SSH tunnel to the dashboard port.\n", args[1], link)
+				return 0
+			}
+		}
+		fmt.Fprintln(errOut, err)
+		return 1
+	case "reset-two-factor":
+		if len(args) != 2 {
+			fmt.Fprintln(errOut, "Usage: openrds reset-two-factor <username>")
+			return 2
+		}
+		key, err := adminToken(dir)
+		if err == nil {
+			if err = resetTwoFactor(localURL(), key, args[1]); err == nil {
+				fmt.Fprintf(out, "Two-factor sign-in is off for %s. They sign in with their password and set it up again from their account page.\n", args[1])
 				return 0
 			}
 		}
@@ -86,11 +105,11 @@ func publicURL() string {
 	return env("OPENRDS_PUBLIC_URL", "http://127.0.0.1:"+env("OPENRDS_PUBLIC_PORT", listenPort()))
 }
 
-// resetPassword asks the running server for a reset link, so its accounts stay
-// the single source of truth while it runs.
-func resetPassword(base, key, username, public string) (string, error) {
+// The running server's API, with the API key, so its accounts stay the single
+// source of truth while it runs.
+func cliCall(base, key string) func(method, path string, dst any) error {
 	client := &http.Client{Timeout: 30 * time.Second}
-	call := func(method, path string, dst any) error {
+	return func(method, path string, dst any) error {
 		req, err := http.NewRequest(method, base+"/api/"+path, nil)
 		if err != nil {
 			return err
@@ -112,29 +131,59 @@ func resetPassword(base, key, username, public string) (string, error) {
 			}
 			return errors.New(e.Error)
 		}
+		if dst == nil {
+			return nil
+		}
 		return json.Unmarshal(body, dst)
 	}
+}
+
+// The account with a username, through the API.
+func cliAccount(call func(method, path string, dst any) error, username string) (userView, error) {
 	var users []userView
 	if err := call("GET", "users", &users); err != nil {
-		return "", err
+		return userView{}, err
 	}
 	if len(users) == 0 {
-		return "", errors.New("there are no accounts yet; open the dashboard and create the administrator account")
+		return userView{}, errors.New("there are no accounts yet; open the dashboard and create the administrator account")
 	}
 	wanted := strings.ToLower(strings.TrimSpace(username))
 	var names []string
 	for _, u := range users {
 		if u.Username == wanted {
-			var res struct {
-				Secret string `json:"secret"`
-			}
-			if err := call("POST", "users/"+u.ID+"/reset", &res); err != nil {
-				return "", err
-			}
-			return strings.TrimRight(public, "/") + "/#/invite/" + res.Secret, nil
+			return u, nil
 		}
 		names = append(names, u.Username)
 	}
 	sort.Strings(names)
-	return "", fmt.Errorf("no account is called %q; the accounts are %s", username, strings.Join(names, ", "))
+	return userView{}, fmt.Errorf("no account is called %q; the accounts are %s", username, strings.Join(names, ", "))
+}
+
+// resetPassword asks the running server for a reset link.
+func resetPassword(base, key, username, public string) (string, error) {
+	call := cliCall(base, key)
+	u, err := cliAccount(call, username)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Secret string `json:"secret"`
+	}
+	if err := call("POST", "users/"+u.ID+"/reset", &res); err != nil {
+		return "", err
+	}
+	return strings.TrimRight(public, "/") + "/#/invite/" + res.Secret, nil
+}
+
+// resetTwoFactor turns off an account's two-factor sign-in.
+func resetTwoFactor(base, key, username string) error {
+	call := cliCall(base, key)
+	u, err := cliAccount(call, username)
+	if err != nil {
+		return err
+	}
+	if !u.TwoFactor {
+		return fmt.Errorf("%s doesn’t use two-factor sign-in", u.Username)
+	}
+	return call("DELETE", "users/"+u.ID+"/two-factor", nil)
 }

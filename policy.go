@@ -30,11 +30,12 @@ type securitySettings struct {
 	ConsoleAllowlist   []firewallRule `json:"consoleAllowlist"`
 	TrustedProxies     []string       `json:"trustedProxies"`
 	AuditRetentionDays int            `json:"auditRetentionDays"`
+	RequireTwoFactor   string         `json:"requireTwoFactor"` // off, admins or everyone
 }
 
 func defaultSecurity() securitySettings {
 	return securitySettings{PasswordMinLength: 10, BlockGuessable: true, SessionHours: 12, AuditRetentionDays: 365,
-		ConsoleAllowlist: []firewallRule{}, TrustedProxies: []string{}}
+		ConsoleAllowlist: []firewallRule{}, TrustedProxies: []string{}, RequireTwoFactor: "off"}
 }
 
 const (
@@ -98,6 +99,13 @@ func checkSecurity(s securitySettings) (securitySettings, error) {
 		return s, fail(400, "The idle limit can't be longer than the session.")
 	case s.AuditRetentionDays < 30 || s.AuditRetentionDays > 3650:
 		return s, fail(400, "Keep the audit log for 30 to 3,650 days.")
+	}
+	switch s.RequireTwoFactor {
+	case "":
+		s.RequireTwoFactor = "off"
+	case "off", "admins", "everyone":
+	default:
+		return s, fail(400, "Require two-factor sign-in for no one (off), administrators (admins) or everyone.")
 	}
 	rules, err := normalizeFirewall(s.ConsoleAllowlist)
 	if err != nil {
@@ -431,7 +439,20 @@ func describeSecurity(before, after securitySettings) string {
 	if before.AuditRetentionDays != after.AuditRetentionDays {
 		parts = append(parts, fmt.Sprintf("Audit log kept: %d → %d days", before.AuditRetentionDays, after.AuditRetentionDays))
 	}
+	if before.RequireTwoFactor != after.RequireTwoFactor {
+		parts = append(parts, "Two-factor sign-in: "+twoFactorRule(before.RequireTwoFactor)+" → "+twoFactorRule(after.RequireTwoFactor))
+	}
 	return strings.Join(parts, " · ")
+}
+
+func twoFactorRule(v string) string {
+	switch v {
+	case "admins":
+		return "required for administrators"
+	case "everyone":
+		return "required for everyone"
+	}
+	return "optional"
 }
 
 func securityRoutes(add func(string, int, endpoint), m *manager, a auth) {
@@ -439,7 +460,7 @@ func securityRoutes(add func(string, int, endpoint), m *manager, a auth) {
 		s := m.security()
 		sessions, people := a.sessions.count(s)
 		sendJSON(w, 200, map[string]any{"settings": s, "defaults": defaultSecurity(), "you": requestInfoFrom(r.Context()),
-			"sessions": sessions, "signedIn": people})
+			"sessions": sessions, "signedIn": people, "twoFactor": a.accounts.twoFactorCounts()})
 		return nil
 	})
 	add("PUT /api/security", roleAdmin, func(w http.ResponseWriter, r *http.Request) error {
@@ -456,6 +477,10 @@ func securityRoutes(add func(string, int, endpoint), m *manager, a auth) {
 		you, _ := clientAddr(r, parsePrefixes(clean.TrustedProxies))
 		if allow := prefixes(clean.ConsoleAllowlist); len(allow) > 0 && !you.IsLoopback() && !inAny(you, allow) {
 			return fail(409, fmt.Sprintf("Your own address, %s, isn’t on the allowlist. Add it first, or you’d lock yourself out.", you))
+		}
+		// Likewise, whoever requires a second step has one.
+		if actor, _ := identityFrom(r.Context()); !actor.Token && !actor.TwoFactor && clean.requiresTwoFactor(actor.Role) {
+			return fail(409, "Turn on two-factor sign-in for your own account first, under Account.")
 		}
 		before := m.security()
 		saved, err := m.saveSecurity(clean)

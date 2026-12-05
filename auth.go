@@ -74,7 +74,8 @@ func (a auth) identify(r *http.Request) (identity, bool) {
 	if err != nil {
 		return identity{}, false
 	}
-	ss, ok := a.sessions.lookup(c.Value, a.rules())
+	rules := a.rules()
+	ss, ok := a.sessions.lookup(c.Value, rules)
 	if !ok {
 		return identity{}, false
 	}
@@ -97,6 +98,7 @@ func (a auth) identify(r *http.Request) (identity, bool) {
 	}
 	id := identityOf(u)
 	id.Session = ss.ID
+	id.MustEnroll = u.TwoFactor == nil && rules.requiresTwoFactor(u.Role)
 	return id, true
 }
 
@@ -142,6 +144,9 @@ var sensitiveRoutes = map[string]bool{
 	"DELETE /api/backups/{id}":                         true,
 	"DELETE /api/storage/backups/{id}":                 true,
 	"GET /api/audit/export":                            true,
+	"POST /api/account/two-factor":                     true,
+	"DELETE /api/account/two-factor":                   true,
+	"POST /api/account/two-factor/recovery-codes":      true,
 }
 
 func sensitive(pattern string, level int) bool {
@@ -153,11 +158,17 @@ var errConfirm = &problem{status: 403, code: "confirm", text: "Enter your passwo
 
 // guard admits a request only if its identity has at least the given role,
 // and on a sensitive route, only from a person who entered their password
-// recently. Scripts with the API key are not asked.
+// recently. Scripts with the API key are not asked. A session that must set
+// up two-factor sign-in first can do only that.
 func (a auth) guard(pattern string, level int, next http.Handler) http.Handler {
 	careful := sensitive(pattern, level)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, _ := identityFrom(r.Context())
+		if id.MustEnroll && !enrollRoutes[pattern] {
+			skipAudit(r.Context()) // the console's refreshes would fill the log
+			sendError(w, errEnroll)
+			return
+		}
 		if id.level() < level {
 			sendError(w, fail(403, fmt.Sprintf("This needs the %s role. Ask an administrator for access.", roleNames[level])))
 			return

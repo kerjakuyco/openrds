@@ -1,6 +1,8 @@
-// The screens before sign-in: first-run setup, sign-in and invitations.
-// Each has a short introduction beside the form and checks fields as you type.
+// The screens before sign-in: first-run setup, sign-in with its second step,
+// invitations, and setting up a second step the settings require. Each has a
+// short introduction beside the form and checks fields as you type.
 import { h, icon, api, setAlert, nextId } from "./lib.mjs";
+import { codeInput, setupSteps, showRecoveryCodes } from "./twofactor.mjs";
 
 const USERNAME = /^[a-z0-9][a-z0-9._-]{1,31}$/;
 // The shortest password allowed; an invitation says what the settings ask for.
@@ -20,16 +22,16 @@ function intro(mode, info) {
     login: ["Welcome back", "Your databases, on your server.", "Sign in to continue."],
     invite: [info?.reset ? "Password reset" : "You’re invited", info?.reset ? "Set a new password." : "Join your team.",
       info?.reset ? "You’re signed in right after." : "Choose a password to start."],
+    enroll: ["One more step", "A code from your phone, too.", "So a stolen password alone can’t open OpenRDS."],
   }[mode];
-  const steps = mode === "setup" ? h("ol", { class: "intro-steps", "aria-label": "Setup steps" },
-    ["Create your account", "Create a database", "Connect your app"].map((text, i) =>
-      h("li", { class: i === 0 ? "current" : null, "aria-current": i === 0 ? "step" : null }, h("span", { class: "dot", "aria-hidden": "true" }, String(i + 1)), text))) : null;
+  const list = { setup: ["Create your account", "Create a database", "Connect your app"], enroll: ["Scan the QR code", "Enter a code", "Save the recovery codes"] }[mode];
+  const steps = list ? h("ol", { class: "intro-steps", "aria-label": "Steps" }, list.map((text, i) =>
+    h("li", { class: i === 0 ? "current" : null, "aria-current": i === 0 ? "step" : null }, h("span", { class: "dot", "aria-hidden": "true" }, String(i + 1)), text))) : null;
+  const copyBlock = h("div", { class: "intro-copy" }, h("p", { class: "kicker" }, copy[0]), h("h2", null, copy[1]), h("p", null, copy[2]));
+  if (mode === "enroll") return [copyBlock, steps];
   const points = h("ul", { class: "intro-points" }, POINTS.map(([symbol, title, text]) =>
     h("li", null, h("span", { class: "intro-icon" }, icon(symbol)), h("span", null, h("strong", null, title), h("small", null, text)))));
-  return [
-    h("div", { class: "intro-copy" }, h("p", { class: "kicker" }, copy[0]), h("h2", null, copy[1]), h("p", null, copy[2])),
-    steps, steps ? h("div", { class: "intro-included" }, h("p", { class: "kicker" }, "Included"), points) : points,
-  ].filter(Boolean);
+  return [copyBlock, steps, steps ? h("div", { class: "intro-included" }, h("p", { class: "kicker" }, "Included"), points) : points].filter(Boolean);
 }
 
 // ---- fields
@@ -225,27 +227,105 @@ function setupForm(done) {
   }, h("p", { class: "auth-note" }, icon("shield"), h("span", null, "Only the first visitor can do this. Passwords are stored as salted hashes.")));
 }
 
-function loginForm(done) {
+function loginForm(target, done) {
   const userInput = h("input", { type: "text", autocomplete: "username", spellcheck: "false", autocapitalize: "none", required: true });
   const username = field("Username", userInput);
   const pw = passwordField("Password", { autocomplete: "current-password" });
   const form = authForm([username, pw], "Sign in", "Signing in…", async () => {
     check([[username, userInput.value.trim() ? "" : "Enter your username."], [pw, pw.input.value ? "" : "Enter your password."]]);
-    done(await api("session", { method: "POST", body: { username: userInput.value.trim(), password: pw.input.value } }));
+    const reply = await api("session", { method: "POST", body: { username: userInput.value.trim(), password: pw.input.value } });
+    if (reply.twoFactor) secondStep(target, reply, done);
+    else done(reply);
   }, forgotten());
   form.classList.add("compact"); // no hints to reserve room for
   return form;
 }
 
-function inviteForm(info, secret, done) {
+// After the right password, with two-factor sign-in on: a code from the
+// app, or a recovery code.
+function secondStep(target, reply, done) {
+  let recovery = false;
+  const code = codeInput();
+  const app = field("Code from your authenticator app", code);
+  const typed = h("input", { type: "text", autocomplete: "off", spellcheck: "false", autocapitalize: "none", maxlength: "24", placeholder: "xxxxx-xxxxx" });
+  const kept = field("Recovery code", typed);
+  kept.hidden = true;
+  const back = (message = "") => renderAuth(target, { mode: "login", message, done });
+  const lead = (r) => r ? `Signing in as ${reply.username}. Enter one of the recovery codes you saved; each works once.`
+    : `Signing in as ${reply.username}. Your authenticator app shows a new code every 30 seconds.`;
+  const toggle = h("button", { type: "button", class: "text-btn" }, "Use a recovery code");
+  toggle.addEventListener("click", () => {
+    recovery = !recovery;
+    app.hidden = recovery;
+    kept.hidden = !recovery;
+    toggle.textContent = recovery ? "Use a code from the app" : "Use a recovery code";
+    target.querySelector(".lead").textContent = lead(recovery);
+    setAlert(form.querySelector("#login-note"), ""); // the last message was about the other kind of code
+    (recovery ? typed : code).focus();
+  });
+  const form = authForm([app, kept], "Verify", "Checking…", async () => {
+    const value = recovery ? typed.value.trim() : code.value.replace(/\s/g, "");
+    check([[recovery ? kept : app, value ? "" : recovery ? "Enter one of your recovery codes." : "Enter the 6-digit code."]]);
+    try {
+      done(await api("session/two-factor", { method: "POST", body: { challenge: reply.challenge, [recovery ? "recoveryCode" : "code"]: value } }));
+    } catch (err) {
+      if (err.code === "signin") { back(err.message); return; } // the password again
+      (recovery ? typed : code).select();
+      throw err;
+    }
+  }, h("div", { class: "tf-foot" }, toggle, h("button", { type: "button", class: "text-btn", onclick: () => back() }, icon("back"), "Back")));
+  form.classList.add("compact");
+  document.getElementById("auth-intro")?.replaceChildren(...intro("login"));
+  target.replaceChildren(...heading("Two-factor sign-in", "Enter your code", lead(false)), form,
+    h("details", { class: "disclosure" }, h("summary", null, "Lost your phone?"),
+      h("p", null, "Use one of the recovery codes you saved. Without them, ask an admin to reset two-factor sign-in. The only admin? Run this on the server:"),
+      h("pre", null, "docker compose exec openrds openrds reset-two-factor YOUR_USERNAME")));
+  code.focus();
+}
+
+function inviteForm(target, info, secret, done) {
   const pw = newPassword("Choose a password", () => info.username);
   const again = confirmPassword(pw);
   return authForm([pw, again], info.reset ? "Save password" : "Create my account", "Saving…", async () => {
     check([[pw, pw.problem()], [again, again.problem()]]);
-    const id = await api(`invites/${secret}`, { method: "POST", body: { password: pw.input.value } });
+    const reply = await api(`invites/${secret}`, { method: "POST", body: { password: pw.input.value } });
     location.hash = "#/";
-    done(id);
+    if (reply.twoFactor) secondStep(target, reply, done); // a reset link alone doesn't pass it
+    else done(reply);
   });
+}
+
+// Signed in, but the security settings require a second step this account
+// hasn't set up: the setup comes before anything else.
+export async function renderEnroll(target, { me, done, signOut }) {
+  document.getElementById("auth-intro")?.replaceChildren(...intro("enroll"));
+  const out = h("button", { type: "button", class: "text-btn", onclick: signOut }, icon("exit"), "Sign out");
+  let setup;
+  try { setup = await api("account/two-factor", { method: "POST" }); }
+  catch (err) {
+    if (err.code === "cancelled") { signOut(); return; }
+    target.replaceChildren(...heading("Two-factor sign-in", "The setup didn’t start", err.message),
+      h("div", { class: "tf-foot" }, h("button", { type: "button", class: "btn primary", onclick: () => renderEnroll(target, { me, done, signOut }) }, "Try again"), out));
+    return;
+  }
+  const steps = setupSteps(setup);
+  // The steps beside the form follow along.
+  const step = (n) => document.querySelectorAll("#auth-intro .intro-steps li").forEach((li, i) => {
+    li.classList.toggle("current", i === n);
+    li.classList.toggle("done", i < n);
+    if (i === n) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
+  });
+  steps.code.addEventListener("input", () => step(1), { once: true });
+  const form = authForm([steps.body], "Turn on and continue", "Checking…", async () => {
+    let res;
+    try { res = await steps.confirm(); }
+    catch (err) { steps.code.select(); throw err; }
+    step(2);
+    showRecoveryCodes(res.recoveryCodes, { username: me.username, fresh: true, done: () => done(res.identity) });
+  }, h("div", { class: "tf-foot" }, out));
+  target.replaceChildren(...heading("Required by your administrator", "Set up two-factor sign-in",
+    `Signed in as ${me.username}. From now on, OpenRDS asks for a code from your phone after your password.`), form);
+  steps.code.focus();
 }
 
 // mode: setup, login or invite. done() receives the new identity.
@@ -262,11 +342,11 @@ export async function renderAuth(target, { mode, message = "", secret = "", done
     }
     MIN_PASSWORD = info.passwordMinLength || MIN_PASSWORD;
     content = [...heading(info.reset ? "Password reset" : "Invitation", info.reset ? `New password for ${info.name}` : `Welcome, ${info.name}`,
-      `Your username is ${info.username}.`), inviteForm(info, secret, done)];
+      `Your username is ${info.username}.`), inviteForm(target, info, secret, done)];
   } else if (mode === "setup") {
     content = [...heading("Step 1 of 3", "Create your administrator account", "You can invite your team later."), setupForm(done)];
   } else {
-    content = [...heading("Sign in", "Open your workspace"), loginForm(done)];
+    content = [...heading("Sign in", "Open your workspace"), loginForm(target, done)];
   }
   aside?.replaceChildren(...intro(mode, info));
   target.replaceChildren(...content);

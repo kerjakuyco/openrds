@@ -72,7 +72,10 @@ function statusCell(u) {
     return h("div", { class: "stack" }, h("span", { class: "status info" }, icon("pending"), "Invite pending"),
       u.inviteExpiresAt ? h("small", null, `Expires ${ago(u.inviteExpiresAt)}`) : null);
   }
-  return u.status === "disabled" ? h("span", { class: "status neutral" }, icon("stopped"), "Disabled") : h("span", { class: "status good" }, icon("ok"), "Active");
+  if (u.status === "disabled") return h("span", { class: "status neutral" }, icon("stopped"), "Disabled");
+  // Active, and what signing in takes.
+  return h("div", { class: "stack" }, h("span", { class: "status good" }, icon("ok"), "Active"),
+    u.twoFactor ? h("small", { class: "tf-line on" }, icon("shield"), "Two-factor on") : h("small", { class: "tf-line" }, "Password only"));
 }
 
 function resetLink(u) {
@@ -95,6 +98,11 @@ function rowActions(u) {
     u.status === "invited" ? h("button", { type: "button", class: "btn small", onclick: () => resetLink(u) }, icon("refresh"), "Resend invite") : null,
     menu("", [
       u.status !== "invited" ? { label: "Reset password", icon: "key", run: () => resetLink(u) } : null,
+      u.twoFactor ? { label: "Reset two-factor sign-in", icon: "shield", run: () => modal({
+        title: `Reset two-factor sign-in for ${u.name}?`, kicker: "Users", confirm: "Reset",
+        body: h("p", { class: "muted" }, `For when ${u.name} lost their phone and recovery codes. They sign in with their password, then set it up again.`),
+        run: async () => { await api(`users/${u.id}/two-factor`, { method: "DELETE" }); toast(`Two-factor sign-in is off for ${u.name}.`, "success"); await sync(); },
+      }) } : null,
       u.status === "active" ? { label: "Sign out everywhere", icon: "exit", run: () => modal({
         title: `Sign ${u.name} out everywhere?`, kicker: "Users", confirm: "Sign out",
         body: h("p", { class: "muted" }, "They must sign in again everywhere. Their password stays."),

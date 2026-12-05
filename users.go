@@ -64,6 +64,7 @@ type user struct {
 	Created   time.Time  `json:"createdAt"`
 	LastLogin *time.Time `json:"lastLoginAt,omitempty"`
 	Invite    *invite    `json:"invite,omitempty"`
+	TwoFactor *twoFactor `json:"twoFactor,omitempty"` // an authenticator app, asked for after the password
 }
 
 func (u user) active() bool { return !u.Disabled && u.Password != "" }
@@ -78,10 +79,12 @@ type userView struct {
 	Created       time.Time  `json:"createdAt"`
 	LastLogin     *time.Time `json:"lastLoginAt,omitempty"`
 	InviteExpires *time.Time `json:"inviteExpiresAt,omitempty"`
+	TwoFactor     bool       `json:"twoFactor"`
 }
 
 func (u user) view() userView {
-	v := userView{ID: u.ID, Username: u.Username, Name: u.Name, Role: u.Role, Status: "active", Created: u.Created, LastLogin: u.LastLogin}
+	v := userView{ID: u.ID, Username: u.Username, Name: u.Name, Role: u.Role, Status: "active", Created: u.Created, LastLogin: u.LastLogin,
+		TwoFactor: u.TwoFactor != nil}
 	switch {
 	case u.Disabled:
 		v.Status = "disabled"
@@ -105,12 +108,16 @@ type identity struct {
 	Token    bool   `json:"token"`
 	Client   string `json:"-"` // "command line" for the built-in commands
 	Session  string `json:"-"` // the browser session, when signed in through one
+	// Two-factor sign-in is on, or the security settings require it and it
+	// isn't: then the session can only set it up.
+	TwoFactor  bool `json:"twoFactor"`
+	MustEnroll bool `json:"mustEnroll,omitempty"`
 }
 
 var tokenIdentity = identity{Username: "api-key", Name: "API key", Role: "admin", Token: true}
 
 func identityOf(u user) identity {
-	return identity{ID: u.ID, Username: u.Username, Name: u.Name, Role: u.Role}
+	return identity{ID: u.ID, Username: u.Username, Name: u.Name, Role: u.Role, TwoFactor: u.TwoFactor != nil}
 }
 
 func (i identity) level() int { return roleLevels[i.Role] }
@@ -218,11 +225,16 @@ type accounts struct {
 	addresses map[string]*throttle // failed sign-ins, by the address they came from
 	now       func() time.Time
 	policy    func() passwordPolicy // the rules for new passwords
+	// Two-factor sign-in, in memory: sign-ins waiting for their code, by the
+	// hash of the browser's token, and keys waiting for their first code, by
+	// account.
+	challenges map[string]*signInChallenge
+	enrolling  map[string]enrollment
 }
 
 func openAccounts(path string) (*accounts, error) {
 	a := &accounts{path: path, fails: make(map[string]*throttle), addresses: make(map[string]*throttle), now: time.Now,
-		policy: func() passwordPolicy { return basicPasswords }}
+		policy: func() passwordPolicy { return basicPasswords }, challenges: make(map[string]*signInChallenge), enrolling: make(map[string]enrollment)}
 	err := readJSON(path, &a.list)
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
@@ -303,10 +315,14 @@ func (a *accounts) setup(username, name, password string) (user, error) {
 	return u, a.change(func(list []user) ([]user, error) { return append(list, u), nil })
 }
 
-// Why a sign-in failed, for the audit log, and whether it just locked the username.
+// Why a sign-in failed, for the audit log, and whether it just locked the
+// username; for a second step, whether a recovery code was used and how many
+// are left.
 type loginOutcome struct {
-	reason string
-	locked bool
+	reason   string
+	locked   bool
+	recovery bool
+	left     int
 }
 
 // Callers hold mu.
@@ -354,7 +370,9 @@ func (a *accounts) failed(username, address string, now time.Time) bool {
 // Five failures in a row lock a username for 30 seconds, doubling up to 15
 // minutes. Unknown usernames are throttled the same way, so they reveal
 // nothing. Twenty failures from one address within 15 minutes, whatever the
-// usernames, lock that address out for 15 minutes.
+// usernames, lock that address out for 15 minutes. With two-factor sign-in
+// on, the right password isn't the end: the failures count on until the code
+// is right too, and only then is the sign-in stamped.
 func (a *accounts) login(username, password, address string) (user, loginOutcome, error) {
 	key := strings.ToLower(strings.TrimSpace(username))
 	now := a.now()
@@ -387,6 +405,9 @@ func (a *accounts) login(username, password, address string) (user, loginOutcome
 			reason = "Invitation not accepted yet"
 		}
 		return user{}, loginOutcome{reason: reason, locked: a.failed(key, address, now)}, fail(401, "The username or password is not correct.")
+	}
+	if u.TwoFactor != nil {
+		return u, loginOutcome{}, nil
 	}
 	delete(a.fails, key)
 	i := a.index(u.ID)
