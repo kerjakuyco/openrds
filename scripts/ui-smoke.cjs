@@ -236,7 +236,7 @@ async function run() {
     await upkeepRow.getByText("Patches apply automatically.").waitFor();
     await upkeepRow.getByRole("button", { name: "Change" }).click();
     const upkeep = page.getByRole("dialog");
-    await upkeep.getByLabel("Maintenance day").selectOption("1");
+    await upkeep.getByLabel("Maintenance day", { exact: true }).selectOption("1");
     await upkeep.getByLabel("Start", { exact: true }).selectOption(String(23 * 60 + 30));
     await upkeep.getByLabel("Length", { exact: true }).selectOption("60");
     await upkeep.getByRole("switch", { name: /^Apply engine patches automatically/ }).uncheck();
@@ -404,7 +404,7 @@ async function run() {
     await alarm.getByText(name, { exact: true }).click();
     await alarm.getByRole("button", { name: "Add alarm" }).click();
     await alarm.waitFor({ state: "hidden" });
-    const added = alarms.getByRole("row").filter({ hasText: "Connections above 95% of the maximum" });
+    const added = alarms.getByRole("row").filter({ hasText: "Connections above 95% of the maximum" }).filter({ has: page.getByRole("link", { name, exact: true }) });
     await added.getByRole("link", { name, exact: true }).waitFor();
     await added.getByText("Critical", { exact: true }).waitFor();
     await added.getByRole("switch").click();
@@ -550,6 +550,7 @@ async function run() {
     if ((await api("storage")).bucket === gateway.bucket) await api("storage", "DELETE");
     try { execFileSync("docker", ["rm", "-f", gateway.name], { stdio: "ignore" }); } catch { /* never started */ }
     try { compose("exec", "-T", "openrds", "rm", "-f", "/var/lib/openrds/backup-keys.json"); } catch { /* no keys */ }
+    for (const rule of (await api("alarms")).rules) if ((rule.databases || []).includes(name)) await api(`alarms/${rule.id}`, "DELETE");
     for (const db of await api("instances")) if (db.name === name) await api(`instances/${name}`, "DELETE");
     for (const b of await api("backups")) if (b.name === name) await api(`backups/${b.id}`, "DELETE");
     for (const u of await api("users")) if ([admin.username, viewer.username].includes(u.username)) await api(`users/${u.id}`, "DELETE");
