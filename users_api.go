@@ -109,25 +109,38 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 
 	// Public: what the sign-in page needs before anyone is signed in.
 	mux.Handle("GET /api/status", endpoint(func(w http.ResponseWriter, r *http.Request) error {
-		sendJSON(w, 200, map[string]bool{"setup": !a.accounts.any()})
+		sendJSON(w, 200, struct {
+			Setup     bool `json:"setup"`
+			SetupCode bool `json:"setupCode,omitempty"` // the first page asks for the installer's setup code
+		}{!a.accounts.any(), a.accounts.needsSetupCode()})
 		return nil
 	}))
-	// Whoever opens the console first creates the administrator account. The
-	// console listens only on the VPS, so that is someone with access to it.
+	// Whoever opens the console first creates the administrator account. A
+	// console that listens only on the VPS is opened by someone with access
+	// to it; a public one also asks for the setup code the installer printed.
 	mux.Handle("POST /api/setup", endpoint(func(w http.ResponseWriter, r *http.Request) error {
 		var body struct {
-			Username string `json:"username"`
-			Name     string `json:"name"`
-			Password string `json:"password"`
+			Username  string `json:"username"`
+			Name      string `json:"name"`
+			Password  string `json:"password"`
+			SetupCode string `json:"setupCode"`
 		}
 		if err := decode(w, r, &body); err != nil {
 			return err
+		}
+		// Whoever signed in with the API key runs the console already.
+		if id, err := a.identify(r); err != nil || !id.Token {
+			if err := a.accounts.checkSetupCode(body.SetupCode, requestInfoFrom(r.Context()).IP); err != nil {
+				record(r, nil, "Create administrator account", typedName(body.Username), resultOf(errorStatus(err)), describe(err))
+				return err
+			}
 		}
 		u, err := a.accounts.setup(body.Username, body.Name, body.Password)
 		if err != nil {
 			record(r, nil, "Create administrator account", typedName(body.Username), resultOf(errorStatus(err)), describe(err))
 			return err
 		}
+		a.accounts.setupCodeUsed()
 		id := a.person(u)
 		m.noteUser(withIdentity(r.Context(), id), u.Username, "Create administrator account", "")
 		record(r, &id, "Create administrator account", u.Username, "success", "")

@@ -243,6 +243,9 @@ type accounts struct {
 	// account.
 	challenges map[string]*signInChallenge
 	enrolling  map[string]enrollment
+	// On a public console before the first account exists: the code the
+	// setup page asks for, and its file, removed once it's used. See public.go.
+	setupCode, setupFile string
 }
 
 func openAccounts(path string) (*accounts, error) {
@@ -364,20 +367,26 @@ func (a *accounts) failed(username, address string, now time.Time) bool {
 	if t.failures >= lockoutAfter {
 		t.until = now.Add(min(30*time.Second<<min(t.failures-lockoutAfter, 5), 15*time.Minute))
 	}
-	if address != "" {
-		if len(a.addresses) > 10000 {
-			clear(a.addresses)
-		}
-		w := a.addresses[address]
-		if w == nil || now.Sub(w.start) >= addressWindow {
-			w = &throttle{start: now}
-			a.addresses[address] = w
-		}
-		if w.failures++; w.failures >= addressLimit {
-			w.until = now.Add(addressWindow)
-		}
-	}
+	a.addressFailed(address, now)
 	return t.failures == lockoutAfter
+}
+
+// Count a failure against the address it came from. Callers hold mu.
+func (a *accounts) addressFailed(address string, now time.Time) {
+	if address == "" {
+		return
+	}
+	if len(a.addresses) > 10000 {
+		clear(a.addresses)
+	}
+	w := a.addresses[address]
+	if w == nil || now.Sub(w.start) >= addressWindow {
+		w = &throttle{start: now}
+		a.addresses[address] = w
+	}
+	if w.failures++; w.failures >= addressLimit {
+		w.until = now.Add(addressWindow)
+	}
 }
 
 // Five failures in a row lock a username for 30 seconds, doubling up to 15

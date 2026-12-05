@@ -871,6 +871,8 @@ td.actions { text-align: right; width: 1% }
 .auth-form .btn.busy .icon { animation: nudge 1s var(--ease) infinite }
 @keyframes nudge { 50% { transform: translateX(3px) } }
 .auth-form > .alert:first-child { margin-bottom: -4px }
+.auth-form input.setup-code { font-family: var(--mono); letter-spacing: .08em; text-transform: uppercase }
+.auth-form .lost-code { margin-top: -6px }
 .auth-note { display: flex; gap: 10px; margin: 2px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; line-height: 1.55; color: var(--muted) }
 .auth-note .icon { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--ink) }
 
@@ -1394,6 +1396,13 @@ dl.rows .row.tight { gap: 8px }
 /* Security settings and the audit log */
 dialog.modal.confirm-dialog { width: min(440px, calc(100% - 24px)) }
 .table-note { margin: 0; padding: 10px 20px 14px; border-top: 1px solid var(--line) }
+/* ---------- domain and HTTPS */
+.domain-form { display: flex; gap: 10px; flex-wrap: wrap }
+.domain-form input { flex: 1 1 260px; min-width: 0 }
+.domain-steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; line-height: 1.6 }
+.domain-steps .endpoint { vertical-align: middle }
+.domain-checks { margin: 8px 0; padding-left: 18px; font-size: 13px }
+.status.pending { color: var(--info) }
 .note-line { display: flex; align-items: flex-start; gap: 8px; margin: 0 }
 .note-line .icon { width: 16px; height: 16px; margin-top: 2px; color: var(--muted) }
 /* Beside the settings menu the audit log has less room: its values wrap, request paths too. */

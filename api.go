@@ -540,6 +540,7 @@ func handler(m *manager, a auth) http.Handler {
 	relocateRoutes(add, m)
 	auditRoutes(add, m)
 	securityRoutes(add, m, a)
+	siteRoutes(add, m)
 	updateRoutes(add, m)
 	add("GET /api/storage/backups", roleOperator, func(w http.ResponseWriter, r *http.Request) error {
 		x, err := m.reachOf(r.Context())

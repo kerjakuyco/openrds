@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -26,6 +27,10 @@ directory:
       Turn off two-factor sign-in for an account that lost its phone and
       its recovery codes. It signs in with its password, then sets it up
       again.
+
+  docker compose exec openrds openrds setup-code
+      Print the code the first page asks for when the console is open to
+      the internet, until the administrator account exists.
 
   docker compose exec openrds openrds api-key
       Print the API key that scripts send as "Authorization: Bearer <key>".
@@ -51,8 +56,10 @@ func command(args []string, out, errOut io.Writer) int {
 		if err == nil {
 			var link string
 			if link, err = resetPassword(localURL(), key, args[1], publicURL()); err == nil {
-				fmt.Fprintf(out, "Send this one-time link to %s. It works once and expires in 72 hours:\n\n  %s\n\n"+
-					"If you are not on the VPS, open it through an SSH tunnel to the dashboard port.\n", args[1], link)
+				fmt.Fprintf(out, "Send this one-time link to %s. It works once and expires in 72 hours:\n\n  %s\n", args[1], link)
+				if _, public := publicSite(); !public {
+					fmt.Fprintln(out, "\nIf you are not on the VPS, open it through an SSH tunnel to the dashboard port.")
+				}
 				return 0
 			}
 		}
@@ -72,6 +79,18 @@ func command(args []string, out, errOut io.Writer) int {
 		}
 		fmt.Fprintln(errOut, err)
 		return 1
+	case "setup-code":
+		data, err := os.ReadFile(setupCodePath(dir))
+		if errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintln(errOut, "There is no setup code: the administrator account exists, or the console opens only on this server, where it isn't needed.")
+			return 1
+		}
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return 1
+		}
+		fmt.Fprintln(out, strings.TrimSpace(string(data)))
+		return 0
 	case "api-key":
 		key, err := adminToken(dir)
 		if err != nil {
@@ -185,6 +204,15 @@ func resetPassword(base, key, username, public string) (string, error) {
 	}
 	if err := call("POST", "users/"+u.ID+"/reset", &res); err != nil {
 		return "", err
+	}
+	// On a public console, the address people open now: the domain once it
+	// has its certificate.
+	var site struct {
+		Public bool   `json:"public"`
+		URL    string `json:"url"`
+	}
+	if call("GET", "site", &site) == nil && site.Public && site.URL != "" {
+		public = site.URL
 	}
 	return strings.TrimRight(public, "/") + "/#/invite/" + res.Secret, nil
 }

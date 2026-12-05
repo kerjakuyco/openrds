@@ -726,6 +726,8 @@ var auditActions = map[string]string{
 	"DELETE /api/users/{id}/tokens/{token}":            "Revoke user’s API token",
 	"POST /api/api-key/rotate":                         "Rotate API key",
 	"PUT /api/security":                                "Change security settings",
+	"PUT /api/site":                                    "Change the console’s domain",
+	"POST /api/site/retry":                             "Retry the console’s certificate",
 	"POST /api/update":                                 "Start OpenRDS update",
 	"GET /api/audit/export":                            "Export audit log",
 }

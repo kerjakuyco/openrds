@@ -94,7 +94,9 @@ async function addServer() {
 function editServer(s) {
   const name = input({ value: s.name, maxlength: "40" });
   const priv = input({ value: s.privateAddress || "", placeholder: "10.0.0.5" });
-  const pub = input({ value: s.publicAddress || "", placeholder: "203.0.113.10 or db2.example.com" });
+  // The console's own address stands in until one is set here.
+  const auto = Boolean(s.publicAddressAuto);
+  const pub = input({ value: auto ? "" : s.publicAddress || "", placeholder: auto ? s.publicAddress : "203.0.113.10 or db2.example.com" });
   const find = btn([icon("search"), "Find automatically"], async (b) => {
     b.disabled = true;
     try {
@@ -108,7 +110,8 @@ function editServer(s) {
   modal({
     title: `Edit ${s.name}`, kicker: "Servers", confirm: "Save", wide: true,
     body: [field("Name", name),
-      h("div", { class: "form-grid" }, field("Private address", priv, "For private access and replicas."), field("Public address", pub, "For public access.")),
+      h("div", { class: "form-grid" }, field("Private address", priv, "For private access and replicas."),
+        field("Public address", pub, auto ? "Empty uses the console’s address." : "For public access.")),
       h("div", { class: "row tight" }, find),
       h("p", { class: "hint" }, "Databases pick up new addresses at their next restart.")],
     run: async () => {
@@ -163,7 +166,8 @@ function serverCard(s) {
   const rows = [
     !s.local && s.address ? ["SSH", h("code", null, s.address)] : null,
     ["Private", s.privateAddress ? copyable(s.privateAddress) : h("span", { class: "muted" }, "Not set")],
-    ["Public", s.publicAddress ? copyable(s.publicAddress) : h("span", { class: "muted" }, "Not set")],
+    ["Public", s.publicAddress ? h("span", { class: "row tight" }, copyable(s.publicAddress), s.publicAddressAuto ? h("small", { class: "muted" }, "the console’s address") : null)
+      : h("span", { class: "muted" }, "Not set")],
   ].filter(Boolean);
   const dbs = s.databases;
   return h("article", { class: `srv-card${s.reachable ? "" : " down"}`, "aria-label": s.name },

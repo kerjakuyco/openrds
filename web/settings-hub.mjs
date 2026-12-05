@@ -10,6 +10,7 @@ const SECTIONS = [
   { key: "users", path: "users", label: "Users", icon: "users", group: "Access", admin: true, keywords: "invite people roles team" },
   { key: "security", path: "security", label: "Security", icon: "shield", group: "Access", admin: true, keywords: "password session allowlist idle timeout" },
   { key: "audit", path: "audit", label: "Audit log", icon: "list", group: "Access", admin: true, keywords: "sign-in history who export" },
+  { key: "domain", path: "domain", label: "Domain and HTTPS", icon: "globe", group: "System", admin: true, keywords: "address url public ip https ssl tls certificate lets encrypt dns" },
   { key: "updates", path: "updates", label: "Updates", icon: "download", group: "System", admin: true, keywords: "version upgrade new release engine patches images" },
   { key: "account", path: "account", label: "Account", icon: "key", group: "You", keywords: "password name profile theme" },
 ];

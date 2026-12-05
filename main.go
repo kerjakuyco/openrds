@@ -60,8 +60,23 @@ func main() {
 	sessions := openSessions(filepath.Join(dir, "sessions.json"))
 	tokens := openTokens(filepath.Join(dir, "tokens.json"))
 	key := &apiKey{path: filepath.Join(dir, "admin-token"), value: token}
-	srv := &http.Server{Addr: env("OPENRDS_LISTEN", "127.0.0.1:8080"), Handler: handler(m, auth{key: key, tokens: tokens, accounts: people, sessions: sessions}),
+	_, public := publicSite()
+	code, err := prepareSetupCode(dir, public, people.any())
+	if err != nil {
+		log.Fatalf("preparing the setup code: %v", err)
+	}
+	if code != "" {
+		people.requireSetupCode(code, setupCodePath(dir))
+		log.Print("The console is public and has no account yet, so its first page asks for the setup code. Print it with: openrds setup-code")
+	}
+	h := handler(m, auth{key: key, tokens: tokens, accounts: people, sessions: sessions})
+	srv := &http.Server{Addr: env("OPENRDS_LISTEN", "127.0.0.1:8080"), Handler: h,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: time.Minute}
+	servers, err := m.publicServers(h)
+	if err != nil {
+		log.Fatal(err)
+	}
+	servers = append([]*http.Server{srv}, servers...)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	m.offsite.ctx = ctx
@@ -72,14 +87,23 @@ func main() {
 	go sessions.flushEvery(ctx, m.security)
 	go tokens.flushEvery(ctx, func(t apiToken) { m.tokenExpiring(people, t) })
 	go m.watchUpdates(ctx)
-	done := make(chan error, 1)
-	go func() { done <- srv.ListenAndServe() }()
-	log.Printf("OpenRDS listening on %s", srv.Addr)
+	go m.watchSite(ctx) // the domain's certificate from Let's Encrypt
+	done := make(chan error, len(servers))
+	for _, s := range servers {
+		go func() { done <- serve(s) }()
+		if s.TLSConfig != nil {
+			log.Printf("OpenRDS listening on %s with HTTPS", s.Addr)
+		} else {
+			log.Printf("OpenRDS listening on %s", s.Addr)
+		}
+	}
 	select {
 	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(shutdown)
+		for _, s := range servers {
+			_ = s.Shutdown(shutdown)
+		}
 	case err := <-done:
 		if !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)

@@ -1,7 +1,7 @@
 // Who can reach a database and with which credentials: network access with a
 // firewall, encryption in transit, and database users.
 import { h, icon, btn, api, toast, modal, panel, infoPanel, keyValues, dataTable, alertBox, empty, when, ago, chip, codeBlock, nextId, help, menu, isLive, isRunning } from "./lib.mjs";
-import { engine, sync, can, go, instance } from "./store.mjs";
+import { state, engine, sync, can, go, instance } from "./store.mjs";
 import { serverOf, multiServer } from "./servers.mjs";
 import { confirmReboot } from "./actions.mjs";
 import { connectAs } from "./connect.mjs";
@@ -164,7 +164,8 @@ export function usersTab(d) {
 
 // ---- network access
 
-export function rulesEditor(initial, { scope = "", example = "203.0.113.7 or 203.0.113.0/24" } = {}) {
+// mine: the address this browser connects from, offered as a source.
+export function rulesEditor(initial, { scope = "", example = "203.0.113.7 or 203.0.113.0/24", mine = "" } = {}) {
   const rows = h("div", { class: "rule-rows" });
   function addRow(rule = { cidr: "", description: "" }) {
     const cidr = h("input", { type: "text", value: rule.cidr, placeholder: example, spellcheck: "false", autocomplete: "off", "aria-label": `${scope}Source address or range` });
@@ -174,8 +175,15 @@ export function rulesEditor(initial, { scope = "", example = "203.0.113.7 or 203
     return cidr;
   }
   (initial || []).forEach(addRow);
+  const has = (ip) => [...rows.children].some(r => [ip, `${ip}/32`, `${ip}/128`].includes(r.children[0].value.trim()));
+  const addMine = mine ? h("button", { type: "button", class: "btn small ghost", onclick: () => {
+    if (!has(mine)) addRow({ cidr: mine, description: `Address of ${state.me?.username || "the console user"}` });
+    addMine.hidden = true;
+  } }, icon("plus"), `Add my address (${mine})`) : null;
+  if (addMine && has(mine)) addMine.hidden = true;
   return {
-    el: h("div", null, rows, h("button", { type: "button", class: "btn small", onclick: () => addRow().focus() }, icon("plus"), scope ? `Add ${scope.toLowerCase()}source` : "Add source")),
+    el: h("div", null, rows, h("div", { class: "row tight" },
+      h("button", { type: "button", class: "btn small", onclick: () => addRow().focus() }, icon("plus"), scope ? `Add ${scope.toLowerCase()}source` : "Add source"), addMine)),
     value: () => [...rows.children].map(r => ({ cidr: r.children[0].value.trim(), description: r.children[1].value.trim() })).filter(r => r.cidr),
   };
 }
@@ -205,12 +213,12 @@ function editNetwork(d, all, { addSource = "" } = {}) {
   const port = h("input", { type: "number", min: "1024", max: "65535", value: String(d.publicPort || suggestPublicPort(d, all)), id: nextId("pport") });
   const local = /^(localhost|127\.|\[?::1\]?$)/.test(location.hostname) ? "" : location.hostname;
   const address = h("input", { type: "text", value: d.publicHost || "", placeholder: srv?.publicAddress || local || "db.example.com or 203.0.113.10", spellcheck: "false", id: nextId("paddr") });
-  const rules = rulesEditor([...(d.firewall || []), ...(addSource ? [{ cidr: addSource, description: "" }] : [])]);
+  const rules = rulesEditor([...(d.firewall || []), ...(addSource ? [{ cidr: addSource, description: "" }] : [])], { mine: state.host?.you || "" });
   const details = h("div", { class: "stack-gap", hidden: !on.checked },
     h("div", { class: "form-grid" },
       h("div", null, h("label", { class: "field-label", for: port.id }, "Public port"), port, h("p", { class: "hint" }, "Open on all interfaces.")),
       h("div", null, h("label", { class: "field-label", for: address.id }, "Public address ", h("span", { class: "muted" }, "(optional)")), address,
-        h("p", { class: "hint" }, "Hostname or IP your apps use."))),
+        h("p", { class: "hint" }, srv?.publicAddress ? `Empty uses ${srv.publicAddress}.` : "Hostname or IP your apps use."))),
     h("div", null, h("span", { class: "field-label" }, "Allowed sources ", help("Only these addresses can connect. 0.0.0.0/0 allows anyone.", "About allowed sources")),
       rules.el),
     alertBox("Docker bypasses host firewalls like ufw. These rules protect the port.", "info"));

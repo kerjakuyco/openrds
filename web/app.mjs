@@ -16,6 +16,7 @@ import { accountView, passwordField } from "./account.mjs";
 import { securityView } from "./policies.mjs";
 import { auditView } from "./audit.mjs";
 import { updatesView } from "./updates.mjs";
+import { siteView } from "./site.mjs";
 import { startView } from "./start.mjs";
 import { inSettings, settingsSections } from "./settings-hub.mjs";
 import { serversView } from "./servers.mjs";
@@ -63,6 +64,7 @@ const ROUTES = [
   [/^\/settings\/security$/, () => inSettings("security", securityView())],
   [/^\/settings\/audit(?:\?(.*))?$/, m => inSettings("audit", auditView(new URLSearchParams(m[1] || "")))],
   [/^\/settings\/updates$/, () => inSettings("updates", updatesView())],
+  [/^\/settings\/domain$/, () => inSettings("domain", siteView())],
   [/^\/settings\/account$/, () => inSettings("account", accountView({ onIdentity }))],
 ];
 const LEGACY = { overview: "/", databases: "/databases", backups: "/backups", activity: "/events",
@@ -182,9 +184,9 @@ async function showEnroll(me) {
 onEnroll(() => { if (state.signedIn && state.me) showEnroll(state.me); });
 
 async function showLogin(message = "") {
-  let setup = false;
-  try { setup = (await api("status")).setup; } catch { /* show sign-in */ }
-  showAuth(setup ? "setup" : "login", { message });
+  let status = {};
+  try { status = await api("status"); } catch { /* show sign-in */ }
+  showAuth(status.setup ? "setup" : "login", { message, setupCode: Boolean(status.setupCode) });
 }
 onUnauthorized(() => { if (state.signedIn) showLogin("Your session ended. Sign in again."); });
 

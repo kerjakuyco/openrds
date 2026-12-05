@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -853,6 +854,9 @@ type hostInfo struct {
 	NotificationChannels int `json:"notificationChannels"`
 	// A newer OpenRDS, or an update that runs.
 	Update *updateSummary `json:"update,omitempty"`
+	// The address the browser connects from, when it is on the internet, so
+	// firewall rules can offer it. Through an SSH tunnel it is unknown.
+	You string `json:"you,omitempty"`
 }
 
 // Space on the disk that holds backups. Backups stop below the reserve.
@@ -860,6 +864,16 @@ type diskInfo struct {
 	FreeBytes    uint64 `json:"freeBytes"`
 	TotalBytes   uint64 `json:"totalBytes"`
 	ReserveBytes uint64 `json:"reserveBytes"`
+}
+
+// An address on the internet, or "" for private, shared and loopback ones,
+// such as the Docker bridge an SSH tunnel arrives through.
+func internetAddress(s string) string {
+	ip, err := netip.ParseAddr(s)
+	if err != nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip.Unmap()) {
+		return ""
+	}
+	return ip.Unmap().String()
 }
 
 func (m *manager) host(ctx context.Context) (hostInfo, error) {
@@ -873,6 +887,7 @@ func (m *manager) host(ctx context.Context) (hostInfo, error) {
 	host := hostInfo{Name: info.Name, CPUs: info.CPUs, MemoryBytes: info.MemoryBytes, Version: info.Version}
 	host.VolumeQuota = m.volumeQuota(ctx, localServer)
 	host.Update = m.updateSummary()
+	host.You = internetAddress(requestInfoFrom(ctx).IP)
 	if free, total, ok := m.space(m.backupDir()); ok {
 		host.BackupDisk = &diskInfo{free, total, backupReserve(total)}
 	}

@@ -190,7 +190,16 @@ const forgotten = () => h("details", { class: "disclosure" }, h("summary", null,
   h("p", null, "Ask an admin for a reset link. The only admin? Run this on the server:"),
   h("pre", null, "docker compose exec openrds openrds reset-password YOUR_USERNAME"));
 
-function setupForm(done) {
+// On a console open to the internet, the code the installer printed proves
+// you installed it.
+const lostCode = () => h("details", { class: "disclosure lost-code" }, h("summary", null, "Lost the setup code?"),
+  h("p", null, "Run this on the server:"),
+  h("pre", null, "cd ~/openrds && sudo docker compose exec openrds openrds setup-code"));
+
+function setupForm(done, needsCode = false) {
+  const codeInput = h("input", { type: "text", autocomplete: "one-time-code", spellcheck: "false", autocapitalize: "characters", maxlength: "20", required: true, placeholder: "K7QF-2MXP-9HDA", class: "setup-code" });
+  const code = field("Setup code", codeInput, { hint: "The installer printed it." });
+  codeInput.addEventListener("input", () => code.say());
   const nameInput = h("input", { type: "text", autocomplete: "name", maxlength: "64", placeholder: "Ada Lovelace" });
   const userInput = h("input", { type: "text", autocomplete: "username", spellcheck: "false", autocapitalize: "none", maxlength: "32", required: true, placeholder: "ada" });
   const name = field("Your name", nameInput, { hint: "Shown to your team." });
@@ -221,10 +230,22 @@ function setupForm(done) {
   });
   userInput.addEventListener("input", () => { typedUsername = userInput.value !== ""; checkUser(); });
   userInput.addEventListener("blur", () => { userInput.value = userValue(); });
-  return authForm([h("div", { class: "form-grid" }, name, username), pw, again], "Create account and continue", "Creating your account…", async () => {
-    check([[username, userProblem()], [pw, pw.problem()], [again, again.problem()]]);
-    done(await api("setup", { method: "POST", body: { name: nameInput.value.trim(), username: userValue(), password: pw.input.value } }));
-  }, h("p", { class: "auth-note" }, icon("shield"), h("span", null, "Only the first visitor can do this. Passwords are stored as salted hashes.")));
+  const fields = [h("div", { class: "form-grid" }, name, username), pw, again];
+  if (needsCode) fields.unshift(code, lostCode());
+  return authForm(fields, "Create account and continue", "Creating your account…", async () => {
+    check([[code, needsCode && !codeInput.value.trim() ? "Enter the setup code." : ""], [username, userProblem()], [pw, pw.problem()], [again, again.problem()]]);
+    const body = { name: nameInput.value.trim(), username: userValue(), password: pw.input.value };
+    if (needsCode) body.setupCode = codeInput.value.trim();
+    try { done(await api("setup", { method: "POST", body })); }
+    catch (err) {
+      if (!needsCode || err.status !== 403) throw err;
+      code.say(err.message, "error");
+      codeInput.focus();
+      throw new Error("");
+    }
+  }, h("p", { class: "auth-note" }, icon("shield"), h("span", null, needsCode
+    ? "Only someone with the setup code can do this. Passwords are stored as salted hashes."
+    : "Only the first visitor can do this. Passwords are stored as salted hashes.")));
 }
 
 function loginForm(target, done) {
@@ -329,7 +350,7 @@ export async function renderEnroll(target, { me, done, signOut }) {
 }
 
 // mode: setup, login or invite. done() receives the new identity.
-export async function renderAuth(target, { mode, message = "", secret = "", done }) {
+export async function renderAuth(target, { mode, message = "", secret = "", setupCode = false, done }) {
   const aside = document.getElementById("auth-intro");
   let info = null, content;
   if (mode === "invite") {
@@ -344,7 +365,7 @@ export async function renderAuth(target, { mode, message = "", secret = "", done
     content = [...heading(info.reset ? "Password reset" : "Invitation", info.reset ? `New password for ${info.name}` : `Welcome, ${info.name}`,
       `Your username is ${info.username}.`), inviteForm(target, info, secret, done)];
   } else if (mode === "setup") {
-    content = [...heading("Step 1 of 3", "Create your administrator account", "You can invite your team later."), setupForm(done)];
+    content = [...heading("Step 1 of 3", "Create your administrator account", "You can invite your team later."), setupForm(done, setupCode)];
   } else {
     content = [...heading("Sign in", "Open your workspace"), loginForm(target, done)];
   }

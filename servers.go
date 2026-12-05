@@ -60,6 +60,18 @@ type server struct {
 	// Where clients on the internet reach this one, for public access.
 	PublicAddress string    `json:"publicAddress,omitempty"`
 	Added         time.Time `json:"addedAt,omitzero"`
+	// The console's own server, open to the internet, without a public
+	// address set by hand: the console's address stands in. Never saved.
+	PublicAuto bool `json:"publicAddressAuto,omitempty"`
+}
+
+// The console's own server lacks a public address set by hand: the console's
+// address, its domain or the server's IP, stands in.
+func withConsoleAddress(s server, console string) server {
+	if s.ID == localServer && s.PublicAddress == "" && console != "" {
+		s.PublicAddress, s.PublicAuto = console, true
+	}
+	return s
 }
 
 func sameServer(a, b string) bool {
@@ -151,6 +163,7 @@ func (m *manager) loadServers() {
 
 // Every server, the console's own first.
 func (m *manager) serverList() []server {
+	console := m.consoleAddress()
 	m.servers.mu.Lock()
 	defer m.servers.mu.Unlock()
 	m.loadServers()
@@ -161,7 +174,7 @@ func (m *manager) serverList() []server {
 	if local.Name == "" {
 		local.Name = "This server"
 	}
-	out := []server{local}
+	out := []server{withConsoleAddress(local, console)}
 	for _, id := range slices.Sorted(maps.Keys(m.servers.list)) {
 		if id != localServer {
 			out = append(out, m.servers.list[id])
@@ -176,6 +189,10 @@ func (m *manager) server(id string) (server, bool) {
 	if id == "" {
 		id = localServer
 	}
+	console := ""
+	if id == localServer {
+		console = m.consoleAddress()
+	}
 	m.servers.mu.Lock()
 	defer m.servers.mu.Unlock()
 	m.loadServers()
@@ -189,10 +206,11 @@ func (m *manager) server(id string) (server, bool) {
 	if s.Name == "" {
 		s.Name = "This server"
 	}
-	return s, true
+	return withConsoleAddress(s, console), true
 }
 
 func (m *manager) saveServer(s server) error {
+	s.PublicAuto = false
 	if err := os.MkdirAll(m.serversDir(), 0700); err != nil {
 		return err
 	}
@@ -523,6 +541,20 @@ func (m *manager) updateServer(ctx context.Context, id string, req serverRequest
 		}
 	}
 	old, _ := m.server(id)
+	next := withConsoleAddress(s, m.consoleAddress())
+	if rep, ok := replicaOverAddress(all, id, next.PrivateAddress != old.PrivateAddress, next.PublicAddress != old.PublicAddress); ok {
+		return s, fail(409, fmt.Sprintf("Read replica %s replicates from %s over this address. Promote or delete it before changing the address.", rep.Name, rep.ReplicaOf))
+	}
+	if err := m.saveServer(s); err != nil {
+		return s, err
+	}
+	m.noteServer(ctx, s.Name, "Change server", "")
+	return s, nil
+}
+
+// A read replica that replicates over the server's private or public
+// address, which a change of that address would cut off.
+func replicaOverAddress(all []record, id string, private, public bool) (record, bool) {
 	for _, rep := range all {
 		if rep.SourceRoute == "" {
 			continue
@@ -533,17 +565,12 @@ func (m *manager) updateServer(ctx context.Context, id string, req serverRequest
 				src = r
 			}
 		}
-		uses := rep.SourceRoute == routePrivate && s.PrivateAddress != old.PrivateAddress && (sameServer(rep.Server, id) || sameServer(src.Server, id)) ||
-			rep.SourceRoute == routePublic && s.PublicAddress != old.PublicAddress && (sameServer(rep.Server, id) || sameServer(src.Server, id) && src.PublicHost == "")
-		if uses {
-			return s, fail(409, fmt.Sprintf("Read replica %s replicates from %s over this address. Promote or delete it before changing the address.", rep.Name, rep.ReplicaOf))
+		if rep.SourceRoute == routePrivate && private && (sameServer(rep.Server, id) || sameServer(src.Server, id)) ||
+			rep.SourceRoute == routePublic && public && (sameServer(rep.Server, id) || sameServer(src.Server, id) && src.PublicHost == "") {
+			return rep, true
 		}
 	}
-	if err := m.saveServer(s); err != nil {
-		return s, err
-	}
-	m.noteServer(ctx, s.Name, "Change server", "")
-	return s, nil
+	return record{}, false
 }
 
 func (m *manager) removeServer(ctx context.Context, id string) error {

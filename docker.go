@@ -196,6 +196,13 @@ func (m *manager) compose(ctx context.Context, r record, in io.Reader, out io.Wr
 		return fmt.Errorf("server %s is not registered", r.Server)
 	}
 	r.serverHosts = slices.DeleteFunc([]string{srv.PrivateAddress, srv.PublicAddress}, func(h string) bool { return h == "" })
+	if sameServer(r.Server, localServer) {
+		for _, h := range m.consoleHosts() { // apps may use the console's IP or domain
+			if !slices.Contains(r.serverHosts, h) {
+				r.serverHosts = append(r.serverHosts, h)
+			}
+		}
+	}
 	files, err := m.injected(r)
 	if err != nil {
 		return err

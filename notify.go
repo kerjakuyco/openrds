@@ -592,7 +592,8 @@ func (m *manager) serverName(ctx context.Context) string {
 
 var severityMark = map[string]string{"critical": "🔴", "warning": "🟠", "resolved": "✅", "info": "ℹ️"}
 
-func (a alert) text(server string) string {
+// console: the console's address, for the link to the database's page.
+func (a alert) text(server, console string) string {
 	var b strings.Builder
 	b.WriteString(severityMark[a.Severity] + " " + a.Title)
 	if a.Detail != "" {
@@ -600,7 +601,7 @@ func (a alert) text(server string) string {
 	}
 	fmt.Fprintf(&b, "\n%s · %s", server, a.At.UTC().Format("2006-01-02 15:04 UTC"))
 	if a.Database != "" {
-		fmt.Fprintf(&b, "\nhttp://127.0.0.1:%d/#/databases/%s", consolePort(), a.Database)
+		b.WriteString("\n" + strings.TrimRight(console, "/") + "/#/databases/" + a.Database)
 	}
 	text := b.String()
 	if r := []rune(text); len(r) > 1900 { // Discord allows 2,000 characters
@@ -634,7 +635,7 @@ type webhookPayload struct {
 
 func (m *manager) deliver(ctx context.Context, cfg notifyConfig, ch notifyChannel, a alert) error {
 	server := m.serverName(ctx)
-	text := a.text(server)
+	text := a.text(server, m.siteURL())
 	switch ch.Kind {
 	case "slack":
 		return postJSON(ctx, ch.URL, map[string]string{"text": slackEscape.Replace(text)})

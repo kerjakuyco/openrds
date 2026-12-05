@@ -192,6 +192,7 @@ type manager struct {
 	disks       diskState            // disks attached to the servers; see disks.go
 	autoscaled  map[string]time.Time // when each database's storage last grew by itself
 	sec         securityState        // console security settings; see policy.go
+	site        siteState            // the console's domain and HTTPS certificates; see site.go
 	audit       *auditLog            // who did what; see audit.go
 	updates     updateState          // new versions and the update that runs; see update.go
 	updating    bool                 // an update runs, so operations wait
@@ -211,6 +212,7 @@ func openManager(dir, templates string, docker dockerRunner) (*manager, error) {
 		}
 	}
 	m := &manager{dir: dir, templates: templates, docker: docker, busy: make(map[string]bool), attempts: make(map[string]time.Time), space: diskSpace}
+	m.site.wake = make(chan struct{}, 1)
 	m.history.init(filepath.Join(dir, "metrics.json"), defaultSampleInterval)
 	m.patches.every = patchInterval()
 	m.audit = newAuditLog(filepath.Join(dir, "audit"), func() int { return m.security().AuditRetentionDays })
@@ -384,7 +386,7 @@ func (s instanceSpec) hostPorts() []int {
 // console itself on its own.
 func checkPorts(all []record, s instanceSpec) error {
 	for _, port := range s.hostPorts() {
-		if port == consolePort() && sameServer(s.Server, localServer) {
+		if slices.Contains(consolePorts(), port) && sameServer(s.Server, localServer) {
 			return fail(409, fmt.Sprintf("Port %d is used by the OpenRDS console.", port))
 		}
 		for _, other := range all {

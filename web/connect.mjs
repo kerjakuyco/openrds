@@ -268,7 +268,8 @@ export function connectGuide(d, eng, { canReveal }) {
         h("a", { href: "/api/tls/ca.pem", download: "openrds-ca.pem" }, "Download the CA certificate"), " and keep it next to your app."));
     }
     if (d.publicAccess) {
-      list.push(h("p", { class: "conn-note" }, icon("globe"), " Allow your app’s address under Firewall rules.", d.publicHost ? "" : " Replace YOUR_SERVER_ADDRESS with your server’s IP."));
+      list.push(h("p", { class: "conn-note" }, icon("globe"), " Allow your app’s address under Firewall rules.",
+        d.publicHost || serverOf(d)?.publicAddress ? "" : " Replace YOUR_SERVER_ADDRESS with your server’s IP."));
       if (!usesTLS(d, "internet")) list.push(alertBox("Internet traffic isn’t encrypted. Turn on Require TLS first.", "warn"));
     }
     if (!canReveal) list.push(alertBox("Viewers can’t see passwords. Ask an operator.", "info"));

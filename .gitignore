@@ -162,3 +162,6 @@ vite.config.ts.timestamp-*
 __pycache__/
 *.pyc
 .nx/migrate-runs
+
+# The console address install.sh chose (see install.sh)
+compose.override.yaml

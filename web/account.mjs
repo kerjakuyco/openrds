@@ -127,7 +127,17 @@ export function accountView({ onIdentity }) {
       tokensPanel({ me, list: async () => (await api("account/tokens")).tokens }),
       sessions);
   }
+  // Render again when who you are changes or, signed in with the API key,
+  // when the first account appears: not on every change to the users list,
+  // such as a token's last use, which would close an open menu and clear
+  // half-typed passwords.
+  const shown = () => JSON.stringify([state.me, state.me?.token ? state.users && state.users.length > 0 : null]);
+  let last = shown();
   render();
-  const stop = subscribe(changed => { if (changed.has("users") || changed.has("me")) render(); });
+  const stop = subscribe(changed => {
+    if (!changed.has("users") && !changed.has("me")) return;
+    const next = shown();
+    if (next !== last) { last = next; render(); }
+  });
   return { el, title: "Account", nav: "account", crumbs: [["Account"]], destroy: stop };
 }
