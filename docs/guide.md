@@ -236,6 +236,8 @@ The log lives in `audit/` in the control volume, one file a month, readable only
 
 OpenRDS follows the branch of the repository it was installed from, `main`, so every change merged there is a new version. **Settings → Updates** shows the version the console runs, when it last looked for new ones, and what changed since, newest first. It looks every 6 hours by itself (`OPENRDS_UPDATE_CHECK_INTERVAL`: at least `10m`, or `0` for never), and **Check now** looks at once. While a new version waits, admins see a dot beside **Settings** in the sidebar, the number of changes beside **Updates** in the settings menu, and a recommendation on the dashboard.
 
+![Settings → Updates with three new changes and the Update now button](images/updates.png)
+
 **Update now** installs the newest version. Admins confirm it, and enter their password again if they last did more than 15 minutes ago. Then:
 
 1. **Download.** OpenRDS moves the install folder on the server, `~/openrds`, forward to the new version with git.

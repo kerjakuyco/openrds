@@ -82,6 +82,10 @@ A database keeps its version until you upgrade it: **Upgrade** moves it to a new
     <td width="50%"><img src="docs/images/audit.png" alt="Settings → Audit log: who signed in or changed what, from which address and browser, and the outcome"><p align="center"><b>Audit log</b></p></td>
     <td width="50%"><img src="docs/images/security.png" alt="Settings → Security: password rules, session and idle limits, allowed addresses and audit log retention"><p align="center"><b>Security settings</b></p></td>
   </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/updates.png" alt="Settings → Updates: the version that runs, the new changes since, and the Update now button"><p align="center"><b>Updates from the dashboard</b></p></td>
+    <td width="50%"><img src="docs/images/users.png" alt="Settings → Users: people, their roles and status, and pending invitations"><p align="center"><b>Users and roles</b></p></td>
+  </tr>
 </table>
 
 ## Quick start
