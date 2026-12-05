@@ -6,7 +6,7 @@
 
 **Self-hosted managed databases for your own server.**
 
-Run PostgreSQL, MySQL and Valkey on one Ubuntu VPS with automated backups, S3 backup copies,<br>
+Run PostgreSQL, MySQL and Valkey on one Ubuntu VPS with tested backups, encrypted S3 copies,<br>
 monitoring, TLS and an RDS-style console. No cloud bill.
 
 [![Checks](https://github.com/kerjakuyco/openrds/actions/workflows/checks.yaml/badge.svg)](https://github.com/kerjakuyco/openrds/actions/workflows/checks.yaml)
@@ -36,16 +36,20 @@ Each database runs in its own container with its own volume, network and generat
 
 - **Databases in a minute.** PostgreSQL, MySQL and Valkey, from stable to latest versions, with size presets, CPU and memory limits you can change later, optional disk caps, engine parameters and tags. Memory settings such as `shared_buffers` and `innodb_buffer_pool_size` follow each database's memory limit.
 - **Backups you can rely on.** Automated backups from daily to hourly with a retention period, point-in-time recovery to any second for PostgreSQL and MySQL, manual snapshots, a final snapshot on delete, and restores into a new database. Copies go to any S3-compatible storage (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO) and can be imported on a new server after losing the old one.
+- **Backups proven to restore.** A weekly restore drill opens each database's newest backup in a temporary database nothing can reach, checks what it holds and deletes it, then marks the backup verified, or alerts you when it doesn't restore. Test any backup the same way in one click.
+- **Encrypted off-site copies.** Turn on encryption and every copy, with its WAL and binary logs, is sealed with AES-256-GCM before it leaves the server. A recovery key you keep opens them on a new server; the bucket's owner sees only noise.
 - **Connection pooling.** PgBouncer in front of PostgreSQL, like RDS Proxy, so hundreds of clients share a few server connections. Turn it on without restarting the database.
 - **Many servers, one console.** Add servers over SSH and choose where each database runs. Move a database to another server in one step with seconds of write downtime, reach databases from your other servers over a private network with an allowlist, see each server's capacity, and get alerted when one becomes unreachable.
 - **Read replicas.** Read-only copies of PostgreSQL, MySQL and Valkey databases that follow their source within seconds, each with its own port and size, on the same server or another one. Send reads to them, watch their lag, and promote one to a standalone database, for example when a server is lost.
 - **Secure by default.** Databases listen only on the server itself. Add read-only or read-write database users, change passwords, require TLS with a certificate authority per installation, and open a database to the internet only through an IP allowlist. Every password reveal is recorded.
 - **A console that answers at a glance.** The database list shows live load, copyable endpoints and replicas under their source, and previews any database beside the list with its last hour of CPU, memory and connections and quick actions. Each database opens on an overview of its health, how to connect, replication, backups and recent events. **Jump to** (Ctrl K, or ⌘K on a Mac) finds any page, database or server in a few keystrokes.
 - **Fast at any size.** Lists of databases, backups and events come in pages, so the console stays quick with hundreds of databases and thousands of backups, even over a slow SSH tunnel.
-- **Easy to operate.** Monitoring charts with connections, throughput and cache hit ratio, Performance insights with the top statements and what runs now, logs and events, deletion protection, settings that apply now or at the next restart, and a dashboard that recommends what to fix. Snapshots and restores of large databases finish even if your browser disconnects, and backups never fill the disk your databases need.
+- **Easy to operate.** Monitoring charts with connections, throughput, cache hit ratio, the longest running statement and data volume use, Performance insights with the top statements and what runs now, logs and events, deletion protection, settings that apply now or at the next restart, and a dashboard that recommends what to fix. Snapshots and restores of large databases finish even if your browser disconnects, and backups never fill the disk your databases need.
 - **Made for teams.** Accounts with admin, operator and viewer roles, invitations and password resets. Everyone sees and ends their own sessions, and sensitive actions ask for the password again.
 - **An audit log you can check.** Every sign-in, change, password reveal and refusal, with who, from which address and browser, and the outcome. Filter it, export it as CSV or JSON Lines, and check that no entry was edited or removed. Admins set password rules, session and idle timeouts, and which addresses may open the console.
-- **Alerts where you work.** Slack, Discord, Telegram, webhook or email messages when a database turns unhealthy, crashes or runs out of memory, an operation fails, disk space runs low, or sign-ins are locked and security settings change.
+- **Alarms on what matters.** Recommended alarms watch every database from the start: CPU, memory, connections, replica lag and data volume above a threshold for a few minutes, plus long-running statements. Change the thresholds, add your own for a few databases or a tag, and see what fires on the dashboard.
+- **Engine patches in a maintenance window.** Each database runs one exact build of its engine image until a patch applies. New builds, such as PostgreSQL 18.7 or a rebuild with operating system fixes, apply in a weekly window you choose, replicas first and after a snapshot, or wait for you to apply them.
+- **Alerts where you work.** Slack, Discord, Telegram, webhook or email messages when an alarm fires, a database turns unhealthy, crashes or runs out of memory, an operation fails, disk space runs low, an engine patch is ready, or sign-ins are locked and security settings change.
 - **Updates from the dashboard.** The console checks for new versions and lists what changed. **Update now** rebuilds and restarts the console while your databases keep running, and goes back to the old version by itself if the new one doesn't start.
 - **Simple to run.** One Go binary and Docker on an Ubuntu LTS server. No external services, no frontend build step.
 
@@ -57,7 +61,7 @@ Each database runs in its own container with its own volume, network and generat
 | **MySQL** | 9.7 LTS (latest), 8.4 LTS (stable) | 8.4 | `mysqldump` with routines, events and triggers |
 | **Valkey** (Redis compatible) | 9.2 (latest), 9.1 (stable), 9.0, 8.1, 8.0, 7.2 | 9.1 | RDB snapshot |
 
-A database keeps its version until you upgrade it: **Upgrade** moves it to a newer version in place, keeping its endpoint, credentials and users, with a snapshot taken first. [More about versions](docs/guide.md#engine-versions).
+A database keeps its version until you upgrade it: **Upgrade** moves it to a newer version in place, keeping its endpoint, credentials and users, with a snapshot taken first. [More about versions](docs/guide.md#engine-versions). Patch releases and rebuilds within a version apply in its maintenance window. [More about engine patches](docs/guide.md#maintenance-and-engine-patches).
 
 ## Screenshots
 
@@ -121,7 +125,7 @@ The installer downloads OpenRDS into `~/openrds` with git (and offers to install
 
 To update, choose **Update now** under **Settings → Updates**, or run the install command again (in a clone of your own, run `git pull` and then `sh install.sh`). Both keep your databases, backups and accounts, and the databases keep running.
 
-OpenRDS is built and tested for **Ubuntu 26.04 LTS**, the latest long-term support release, on x86-64 and ARM64. It needs **Docker Engine 28+** (rootful, with the local `/var/run/docker.sock`) and the **Docker Compose plugin**, which the installer sets up; other 64-bit Linux with those may work but isn't tested. Size the server for your engines, data and local backups. To choose another console port, monitoring interval or how often to look for updates, copy `.env.example` to `.env` and set `OPENRDS_PORT`, `OPENRDS_METRICS_INTERVAL` or `OPENRDS_UPDATE_CHECK_INTERVAL` before installing.
+OpenRDS is built and tested for **Ubuntu 26.04 LTS**, the latest long-term support release, on x86-64 and ARM64. It needs **Docker Engine 28+** (rootful, with the local `/var/run/docker.sock`) and the **Docker Compose plugin**, which the installer sets up; other 64-bit Linux with those may work but isn't tested. Size the server for your engines, data and local backups. To choose another console port, monitoring interval, or how often to look for updates and engine patches, copy `.env.example` to `.env` and set `OPENRDS_PORT`, `OPENRDS_METRICS_INTERVAL`, `OPENRDS_UPDATE_CHECK_INTERVAL` or `OPENRDS_PATCH_CHECK_INTERVAL` before installing.
 
 The console and databases listen only on the server itself, so you reach them through an SSH tunnel. Until the first account exists, whoever opens the console can create it, which means someone with SSH access to the server. If you changed the console port, use that port in the tunnel and URL.
 
@@ -139,14 +143,14 @@ flowchart LR
     apps["Your apps<br/>on the server"] --> dbs
     clients["Allowed internet<br/>clients"] -. "optional" .-> gw["Gateway<br/>IP allowlist"] -.-> dbs
     cp -- "backups" --> vol[("Control volume")]
-    cp -. "signed copies" .-> s3[("S3-compatible<br/>storage")]
+    cp -. "encrypted copies" .-> s3[("S3-compatible<br/>storage")]
 ```
 
 - **One control plane.** A single Go binary serves the console and the HTTP API. It makes changes with Docker Compose, and reads status and metrics and runs engine commands through the Docker Engine API: on its own server through the Docker socket, on others as Docker over SSH with pinned host keys. Its state (accounts, sessions, the audit log, database metadata, certificates, backups) lives in one Docker volume, with backup and event lists kept in memory so pages come back in milliseconds.
 - **Updates that undo themselves.** The install is a git checkout. To update, the console starts a short-lived container from its own image that moves the checkout forward, rebuilds the images and restarts the console with Compose; if the new version doesn't become healthy, it puts the old images back. Databases are separate Compose projects, so they keep running.
 - **Isolated databases.** Every database is its own Compose project, with its own network, data volume and random password. Ports are published on the server's loopback interface only.
 - **Opt-in internet access.** A small gateway container forwards connections from allowed addresses only, and logs every attempt.
-- **Backups off the server.** Backups are logical dumps; for point-in-time recovery, PostgreSQL's are physical base backups with archived WAL, and MySQL's record their position in the binary logs OpenRDS copies every minute. They are stored on the server and, when you connect storage, copied to an S3-compatible bucket with signed requests.
+- **Backups off the server.** Backups are logical dumps; for point-in-time recovery, PostgreSQL's are physical base backups with archived WAL, and MySQL's record their position in the binary logs OpenRDS copies every minute. They are stored on the server and, when you connect storage, copied to an S3-compatible bucket with signed requests, encrypted on the server first when you turn encryption on. A weekly restore drill restores each database's newest backup into a throwaway database to prove it opens.
 - **Replicas anywhere.** A read replica is a database of its own. Next to its source it joins the source's Docker network; on another server it connects over the private network, or the internet through public access, and the source lets in only that server. Replication always uses TLS with the certificate checked.
 
 ## Documentation
@@ -154,7 +158,7 @@ flowchart LR
 | Guide | What's inside |
 | --- | --- |
 | [Install guide](docs/install.md) | Set up an Ubuntu 26.04 VPS step by step, with screenshots: prepare the server, install, first database, backups, alerts, team, internet access, more servers, updates, uninstall and troubleshooting. |
-| [User guide](docs/guide.md) | Databases and versions, access and security, servers, connection pooling, read replicas, settings, backups and point-in-time recovery, accounts and roles, security settings and the audit log, updates, notifications, monitoring, where state lives. |
+| [User guide](docs/guide.md) | Databases and versions, access and security, servers, connection pooling, read replicas, settings, backups, point-in-time recovery, restore drills and encrypted backup storage, accounts and roles, security settings and the audit log, updates, maintenance windows and engine patches, alarms and notifications, monitoring, where state lives. |
 | [HTTP API](docs/api.md) | Authentication, every endpoint, the roles they need, and examples. |
 | [Contributing](CONTRIBUTING.md) | Development setup, project layout, tests and pull requests. |
 | [Security policy](SECURITY.md) | How to report a vulnerability privately. |

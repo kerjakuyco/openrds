@@ -179,10 +179,13 @@ Backups are stored on the server, so they're lost if the server is. Keep a copy 
 1. At your storage provider (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi or MinIO), create a **private bucket**, and an **access key** that can read, write, list and delete in it.
 2. In OpenRDS, pick the provider. The endpoint and region are filled in for you; adjust them to your bucket.
 3. Enter the bucket and the keys, then click **Test connection** and **Save and start copying**.
+4. Under **Encryption**, click **Turn on encryption**. OpenRDS shows a **recovery key** once: download it or copy it into your password manager, then tick that you saved it. Copies are encrypted on the server before they're uploaded, and only that key opens them somewhere else.
 
 ![Connect S3-compatible backup storage](images/storage.png)
 
 From then on, every backup is copied to the bucket. If you ever lose the server, see [Move to a new server](#move-to-a-new-server).
+
+**Is each backup good?** Every week, in the database's maintenance window, OpenRDS restores its newest backup into a temporary database, checks it and deletes it. A tested backup shows **Verified**; one that doesn't restore shows on the dashboard and sends an alert. **Test restore** on the database's **Backups** tab runs one now.
 
 **Want to restore to any second?** Turn on **Point-in-time recovery** on a PostgreSQL or MySQL database's **Settings** tab.
 
@@ -248,7 +251,7 @@ It downloads the newest version into `~/openrds`, rebuilds the console and keeps
 ## Move to a new server
 
 - **Databases, with seconds of downtime:** on the new server, install Docker, add it under **Servers**, and **Move** each database to it. The console stays where it is.
-- **After losing a server:** install OpenRDS on a new one, connect the same bucket under **Settings → Backup storage**, open **Backups in storage**, **Import** a backup and restore it. With point-in-time recovery, restore it to a time: the logs come from the bucket too.
+- **After losing a server:** install OpenRDS on a new one, connect the same bucket under **Settings → Backup storage**, open **Backups in storage**, **Import** a backup and restore it. With encryption on, paste the recovery key when it asks. With point-in-time recovery, restore it to a time: the logs come from the bucket too.
 
 ## Uninstall
 
@@ -270,7 +273,7 @@ docker compose down -v
 - Under **Settings → Security**, sign people out when idle, and keep the audit log as long as your policy asks.
 - Look through the **Audit log** now and then. **Check integrity** confirms no entry was changed or removed.
 - Require TLS before opening a database to the internet, and allow only the addresses that need it.
-- Connect backup storage, and try restoring a backup now and then.
+- Connect backup storage, turn on its encryption, and keep the recovery key away from the server. Keep restore drills on, and check the dashboard for backups that didn't restore.
 - Anyone in the server's `docker` group can control every database: treat it like root.
 
 ## Troubleshooting

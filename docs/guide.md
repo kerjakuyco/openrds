@@ -31,6 +31,34 @@ A database keeps its engine version, so nothing upgrades by surprise. To move to
 
 Clients are disconnected for about as long as a snapshot and a restore of the database take: about 10 seconds for a small one. Writes that arrive meanwhile are refused, never lost after being accepted. If any step fails, the previous version starts again on its untouched volume with all its data, and the snapshot stays. Versions only go up. A database with a disk limit gets a new disk of the same size for the new version. To try a version without touching a database, restore a snapshot into a new one: the restore form offers the snapshot's version or newer, never an older one, because newer versions read backups from older ones but not the other way round. Databases created before versions could be chosen keep the version they started with (PostgreSQL 17, MySQL 8.4, Valkey 9.1). `GET /api/engines` lists the versions.
 
+## Maintenance and engine patches
+
+Engine images get patch releases, such as PostgreSQL 18.6 to 18.7, and rebuilds of the same release that fix the image's operating system and libraries. OpenRDS applies them like RDS applies automatic minor version upgrades: in a weekly maintenance window you choose, after a snapshot.
+
+Each database runs one exact build of its engine image, pinned by digest the first time it starts: `postgres:18-alpine@sha256:…`. A restart, a reboot or a newer download of the tag doesn't change it, so a database runs the same code until a patch applies. The database's **Settings** tab shows the build under **Engine build**, with its release and the day it was built.
+
+Once a day each server downloads the engine tags its databases use (`OPENRDS_PATCH_CHECK_INTERVAL`: at least `1h`, or `0` to check only when asked; the first check runs 2 minutes after the console starts). When a tag brings a newer build, the databases on an older one have a patch:
+
+- **Automatic patching on**, the default for new databases: the patch applies in the database's maintenance window, `sun:04:00-sun:04:30` (UTC) unless you choose another, from 30 minutes to 24 hours long. A **Maintenance** notification says when it applied.
+- **Off**: OpenRDS says a patch is ready, once per build, on the database page, on the dashboard and to the channels that receive **Maintenance**, and you choose **Apply patch** when it suits you.
+
+Change both under **Settings → Maintenance** on the database, or in **Modify**. Databases created before builds were pinned keep the build they run and start with automatic patching off.
+
+Applying a patch, by hand or in the window:
+
+1. OpenRDS downloads the new build first, so that adds no downtime.
+2. It takes a snapshot, noted *Before the patch to …*, kept for 7 days, or as long as automated backups if that's longer. A read replica gets its data from its source, so it needs none.
+3. It restarts the database on the new build with the settings it runs now; changes waiting for a restart keep waiting. Clients reconnect after the restart, usually within a minute.
+4. It removes the previous build from the server, unless another database runs it or a tag someone pulled still names it.
+
+Read replicas are patched first, just before their source, because replication needs them at least as new. If the new build doesn't start, the database starts again on its previous build with all its data, and **Events** says why.
+
+**Settings → Updates** lists each server's engine images, their newest build and the databases still on an older one; **Check for patches** checks at once. Results are kept in `patches.json` in the control volume.
+
+The same window runs the weekly [restore drill](#restore-drills), which tests that the newest backup opens.
+
+A check downloads tags with `docker pull`, which moves them for everything on the server. Other containers that run the same tag, say `postgres:18-alpine` from another Compose project, get the newer build the next time they're recreated. Pin those to an exact version, or set `OPENRDS_PATCH_CHECK_INTERVAL=0` on a server you share with other projects and check from **Settings → Updates** when it suits you. Docker's containerd image store forgets a build's name once its tag moves on, so after each check OpenRDS names the builds its databases run by their digest again; they start again without the registry.
+
 ## Access and security
 
 Every database starts private: its port is published on the VPS loopback interface only, so it is reachable from the VPS, from its Docker containers and through SSH tunnels, and nothing listens publicly.
@@ -81,11 +109,11 @@ A **read replica** is a read-only copy of a database that follows its changes, u
 
 ## Modify, reboot and protect
 
-For one change at a time, use the database's **Settings** tab: each setting (instance size, host port, storage, automated backups, Require TLS, deletion protection and engine parameters) has its own **Change** button or switch, and changes that need a restart ask whether to apply now or at the next restart.
+For one change at a time, use the database's **Settings** tab: each setting (instance size, host port, storage, automated backups, maintenance, Require TLS, deletion protection and engine parameters) has its own **Change** button or switch, and changes that need a restart ask whether to apply now or at the next restart.
 
-**Modify** changes the CPU and memory limits, host port, backup retention and window, engine parameters, deletion protection, Require TLS and tags. It ends with a summary of modifications showing each attribute’s current and new value:
+**Modify** changes the CPU and memory limits, host port, backup retention and window, maintenance window and automatic patching, engine parameters, deletion protection, Require TLS and tags. It ends with a summary of modifications showing each attribute’s current and new value:
 
-- Retention, window, deletion protection and tags apply at once, without a restart.
+- Retention, backup and maintenance windows, automatic patching, deletion protection and tags apply at once, without a restart.
 - CPU, memory, engine parameters and Require TLS need a new container. For a running database, choose **Apply during the next restart** (Reboot, or Stop and Start) or **Apply immediately**, which restarts it now. A pending change shows on the database page until it applies; a stopped database applies changes when it starts.
 - A port change always applies immediately and restarts a running database, as in RDS.
 
@@ -158,16 +186,40 @@ Like RDS, a PostgreSQL or MySQL database can be restored to **any second** of it
 
 If collection fails five times in a row, Events records it, and notifications send it.
 
+### Restore drills
+
+A backup counts once it has been restored. Once a week, in each database's [maintenance window](#maintenance-and-engine-patches), OpenRDS restores the database's newest backup into a temporary database, asks the engine what it holds, and deletes it again.
+
+- The temporary database runs on the database's server as a Compose project of its own (`<project>-drill`), with its own volume and network, no host port, at most 1 CPU and the source's memory limit. It has no pooler, gateways or archiving, and isn't listed among your databases or watched by health checks and alarms. The source keeps running and nothing about it changes.
+- PostgreSQL and MySQL report how many tables the restored database has and how large it is; Valkey reports its keys. The backup then shows as **Verified** in the **Restore test** column of the backup tables, and the database's **Settings** and **Backups** tabs show the latest drill.
+- A drill that fails is a failed operation: the database page and the dashboard say which backup didn't restore and why, and the channels that receive **Failed operations** hear about it. The temporary database is removed either way; if the console stopped during a drill, it removes what was left when it starts again.
+- One drill runs at a time on each server. On the console's own server a drill needs free space for about twice the backup, or four times for compressed and physical backups. A database tested in the past six days, by hand or in its window, is skipped that week.
+- **Test restore** on the database's **Backups** tab, or **Test now** under **Settings → Restore drills**, tests the newest backup at once. **Test restore** in a backup's menu tests that backup, also one of a database that was deleted.
+- Drills are on for every database, including databases created before drills existed. Turn them off under **Settings → Maintenance** on the database, or in **Modify**.
+
+Logical dumps restore into the source's engine version when it is newer, as a restore may; physical base backups restore into their own version. The latest drill of each database is kept in `drills.json` in the control volume, and each backup keeps its own.
+
 ### Backup storage (S3-compatible)
 
-Under **Settings → Backup storage**, an admin connects any S3-compatible object storage: Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO or another service. Choose the provider to fill in its usual endpoint, region and URL style, then enter the bucket, an optional folder and an access key that can read, write, list and delete in the bucket. **Test connection** writes, reads and deletes a small object; settings are only saved when that works. Create the bucket first and keep it private: copies are logical dumps of your data, not encrypted by OpenRDS, so rely on the provider's encryption at rest.
+Under **Settings → Backup storage**, an admin connects any S3-compatible object storage: Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO or another service. Choose the provider to fill in its usual endpoint, region and URL style, then enter the bucket, an optional folder and an access key that can read, write, list and delete in the bucket. **Test connection** writes, reads and deletes a small object; settings are only saved when that works. Create the bucket first and keep it private, and turn on [encryption](#encryption) so the copies are unreadable without your recovery key.
 
 - Every backup, automated or snapshot, is copied to `<folder>/<backup id>/data` and `meta.json` right after it is taken; existing backups are copied when you connect. Large backups upload in parts. Failed copies are retried every 10 minutes, and the dashboard warns about them.
 - Copies follow the library: deleting a backup, or its expiry, deletes its copy.
 - **Backups in storage** lists every copy in the folder, including copies from other servers. After losing a server, install OpenRDS on a new one, connect the same bucket and folder, and **Import** a copy: it becomes a snapshot you can restore.
-- **Disconnect** stops copying and forgets the keys; copies already in the bucket stay.
+- **Disconnect** stops copying and forgets the access key; copies already in the bucket stay.
 
 Requests are signed with AWS Signature Version 4 and carry the SHA-256 of their payload. The secret key is kept in the control volume and never returned by the API.
+
+#### Encryption
+
+Turn on **Encryption** under **Settings → Backup storage** and OpenRDS encrypts each copy on the server before it uploads it: backups, PostgreSQL WAL and MySQL binary logs. Anyone who can read the bucket, the storage provider included, sees only noise. Backups on the server itself stay as they are.
+
+- OpenRDS creates a random 256-bit key and shows its **recovery key** once, such as `ORK1-ABCDE-…`, to copy or download. Keep it away from the server and the bucket, for example in a password manager: without it, nobody can open the copies after losing the server, not even you. The dialog stays open until you tick that you saved it.
+- Every copy in the bucket is then uploaded again, encrypted, in the background; the copy counts show the progress. **Replace key** does the same with a new key, and **Turn off** with no encryption. The server keeps every key it has used, so copies made with an older key still import here.
+- A copy is split into 64 KiB chunks, each sealed with AES-256-GCM under a key derived for that copy, so a changed, reordered or cut copy is refused rather than restored. The copy's `meta.json` names the key by its ID, such as `3f9a 21c0`, but holds no key.
+- **Backups in storage** shows each copy's key, and whether this server has it. To restore on a new server, connect the same bucket and folder, **Import** a copy and paste its recovery key: spaces, dashes and lower case are fine, and a typo is caught by the key's checksum. The server keeps the key, so other copies with it import without asking, and a server that encrypted nothing yet encrypts its own copies with it from then on.
+
+The keys are in `backup-keys.json` in the control volume, kept when storage is disconnected. Treat it as secret, like the rest of the volume.
 
 ## Accounts and roles
 
@@ -250,6 +302,25 @@ Updating from the console needs the standard install from the [install guide](in
 
 Under the hood: a container can't restart itself, so the console starts a short-lived container, `openrds-update`, from its own image, with the Docker socket, the control volume and the install folder. It runs git as the folder's owner and Docker Compose, writes its progress to `update/run.json` in the control volume, and removes itself when it's done. The previous console image stays as `openrds-openrds:rollback` until the next update. `docker compose exec openrds openrds version` prints the commit the console was built from.
 
+## Alarms
+
+Alarms watch your databases' metrics, like CloudWatch alarms on RDS. An alarm fires when a metric's average over a span stays above its threshold, for example CPU above 90% for 10 minutes, and resolves by itself when the average falls back. Every install starts with a recommended set that watches every database, new ones too:
+
+| Alarm | Fires when |
+| --- | --- |
+| **CPU above 90%** | for 10 minutes, as a share of the CPU limit, or of the server's CPUs without one |
+| **Memory above 90%** | for 10 minutes, of the memory limit, or of the server's memory without one |
+| **Connections above 80% of the maximum** | for 5 minutes: `max_connections`, or `maxclients` for Valkey |
+| **Replica lag above 60 s** | for 5 minutes, on read replicas |
+| **Data volume above 85% full** | for 5 minutes, on databases with a disk size |
+| **Statement running over 30 min** | for a minute, on PostgreSQL and MySQL. It starts off, because analytics queries can run that long on purpose |
+
+Under **Settings → Alarms** everyone sees the alarms and what fires now. Admins add alarms, change a threshold, the span its average covers (1 minute to a day) and its severity (warning or critical), turn alarms off and delete them; **Restore recommended** brings back recommended alarms that were deleted. An alarm watches every database, the databases with all of some tags (such as `env=prod`), or the databases you pick.
+
+A firing alarm shows on the dashboard under **Needs attention**, at the top of its database's page and in the database list. Firing and resolving are recorded in **Events** and sent to the notification channels that receive **Alarms**, once each: a metric that stays high doesn't send it again, and neither does a console restart or update. A database busy with an operation, such as a reboot, keeps its alarms as they are; a stopped one drops them without a message.
+
+Alarms use the readings the console takes for its charts, every 30 seconds by default (`OPENRDS_METRICS_INTERVAL`); data volume use is read every 5 minutes from its filesystem, which costs nothing like a scan of its files. An alarm waits until readings cover its span, and fires or resolves only when two readings in a row agree, so a short spike or the gap while a database restarts doesn't fire it. Alarms are kept in `alarms.json` in the control volume, and the ones firing in `alarm-state.json`.
+
 ## Notifications
 
 Admins choose where OpenRDS sends problems under **Settings → Notifications**, like RDS event subscriptions. A channel is a Slack incoming webhook, a Discord webhook, a Telegram bot in a chat, any webhook that accepts JSON, or email through your SMTP server. Each channel receives the kinds of events you pick:
@@ -257,8 +328,10 @@ Admins choose where OpenRDS sends problems under **Settings → Notifications**,
 | Events | When |
 | --- | --- |
 | **Database health** | A database turns unhealthy, crashes and is restarted by Docker (with a separate message when it ran out of memory), keeps crashing while starting, or stops on its own; and when it is healthy again. |
-| **Failed operations** | Any operation in Events that failed, such as an automated backup, a restore or a copy to backup storage. The same failure is sent again only after 6 hours, so a copy retried every 10 minutes sends one message. |
+| **Alarms** | A metric alarm fires or resolves ([more](#alarms)). Channels set up before alarms existed receive them when they receive database health. |
+| **Failed operations** | Any operation in Events that failed, such as an automated backup, a [restore drill](#restore-drills), a restore or a copy to backup storage. The same failure is sent again only after 6 hours, so a copy retried every 10 minutes sends one message. |
 | **Disk space** | Free space for backups falls below twice the reserve, falls below the reserve so backups pause, and recovers. |
+| **Maintenance** | An engine patch is ready for a database that you patch yourself, once per build, or one applied in a maintenance window ([more](#maintenance-and-engine-patches)). Channels set up before engine patches existed receive it when they receive database health. |
 | **Security** | Sign-ins are locked after repeated failures, someone becomes an admin, security settings change, or an address outside the allowlist opens the console. The same lock or address is sent again only after an hour. Channels added before this kind existed don't include it: edit them to tick **Security**. |
 
 OpenRDS checks every database once a minute. Changes an operation makes, such as a reboot or a stop you asked for, are not alerts, and the first check after the console starts only takes note. Health changes also appear in **Events**, where OpenRDS is shown as their author.
@@ -272,15 +345,15 @@ For email, set up the server first: host, port, STARTTLS or TLS, an optional use
 | Console area | What you can do |
 | --- | --- |
 | **Getting started** | Follow a checklist that ticks itself off: create a database, connect an application, turn on automated backups, keep a copy off the VPS, and invite your team. It also explains the main ideas in plain language. A small card at the foot of the sidebar shows your progress until you finish or hide it. |
-| **Dashboard** | On a new server, pick an engine to create your first database. Afterwards, see your databases with live CPU and memory, recommendations (unhealthy databases, backups off or missing, low disk space for backups, no notification channel, pending restarts, unprotected production databases, open or unencrypted public databases, a new version of OpenRDS), resources with CPU and memory allocation, and recent activity. |
+| **Dashboard** | On a new server, pick an engine to create your first database. Afterwards, see your databases with live CPU and memory, recommendations (unhealthy databases, firing alarms, engine patches to apply, backups off or missing, backups that failed a restore drill, low disk space for backups, unencrypted backup copies, no notification channel, pending restarts, unprotected production databases, open or unencrypted public databases, a new version of OpenRDS), resources with CPU and memory allocation, and recent activity. |
 | **Databases** | Filter by name, port, tag, engine, status or server; sort by any column; select a database to preview it, and use **Modify** or **Actions** (start, stop, reboot, take snapshot, move, delete). Long lists show 50 at a time, with a source's replicas on its page. Each database page follows the RDS console: a summary, then tabs for its overview, how to connect, database users, monitoring, performance, backups, settings, and logs and events. |
-| **Backups** | Every recovery point, with tabs for **All**, **Snapshots** and **Automated**: restore, download, keep or delete them. Pages of 50, sorted by any column and filtered by database. **Schedules** shows one row per database with its schedule, how many backups it keeps, its last and next backup, and a **Turn on** or **Change** button that edits the schedule in place. |
+| **Backups** | Every recovery point, with tabs for **All**, **Snapshots** and **Automated**: restore, download, test a restore, keep or delete them, and see which ones a [restore drill](#restore-drills) verified. Pages of 50, sorted by any column and filtered by database. **Schedules** shows one row per database with its schedule, how many backups it keeps, its last and next backup, and a **Turn on** or **Change** button that edits the schedule in place. |
 | **Events** | Review the last 1,000 operations with who ran them and failure details, in pages of 50, filtered by database or user, outcome or text. The sidebar counts new failures since your last visit. |
-| **Settings** | One page with a menu of its sections. **Backup storage** copies backups off the VPS ([more](#backup-storage-s3-compatible)). For admins, **Notifications** sends problems to your team ([more](#notifications)); **Users** invites people, changes a role straight from the list, resends invites, resets passwords, signs someone out everywhere, and disables or deletes accounts; **Security** sets password and session rules and who may reach the console ([more](#security-settings)); **Audit log** reads, filters, exports and checks who did what ([more](#audit-log)); and **Updates** shows the version that runs and installs a new one in one click ([more](#updates)). In **Account**, everyone renames themselves, changes their password, and sees and ends their sessions. |
+| **Settings** | One page with a menu of its sections. **Backup storage** copies backups off the VPS ([more](#backup-storage-s3-compatible)), and **Alarms** watches your databases' metrics ([more](#alarms)). For admins, **Notifications** sends problems to your team ([more](#notifications)); **Users** invites people, changes a role straight from the list, resends invites, resets passwords, signs someone out everywhere, and disables or deletes accounts; **Security** sets password and session rules and who may reach the console ([more](#security-settings)); **Audit log** reads, filters, exports and checks who did what ([more](#audit-log)); and **Updates** shows the version that runs, installs a new one in one click ([more](#updates)), and lists engine patches ([more](#maintenance-and-engine-patches)). In **Account**, everyone renames themselves, changes their password, and sees and ends their sessions. |
 
 The **Monitoring** tab charts CPU utilization (as a share of the CPU limit, or of the host when unlimited), memory in use against the limit, and network and disk throughput over the last 1, 3, 6, 12 or 24 hours. Every 30 seconds (`OPENRDS_METRICS_INTERVAL`, 5s–5m) the control plane reads each running database’s container statistics from the Docker Engine API, four databases at a time on each server and every server at once. The Docker CLI rounds statistics to three significant digits, which would make long-running throughput coarse. Readings are kept for 24 hours in memory and saved to `metrics.json` every five minutes and at shutdown, so an update keeps the charts. Each chart has a table view and a keyboard-readable crosshair.
 
-Below those, three charts come from the engine itself, read every interval by running its own client inside the container: **Connections** (client connections, and for PostgreSQL and MySQL those running a statement), **throughput** (transactions per second for PostgreSQL, statements for MySQL, commands for Valkey) and the **cache hit ratio** (PostgreSQL's buffer cache, MySQL's InnoDB buffer pool, Valkey's keyspace hits). A falling hit ratio usually means the working set no longer fits in memory: raise the memory limit, and the memory settings follow it. Readings the engine does not answer, for example while it starts, show as gaps.
+Below those, charts come from the engine itself, read every interval by running its own client inside the container: **Connections** (client connections, and for PostgreSQL and MySQL those running a statement), **throughput** (transactions per second for PostgreSQL, statements for MySQL, commands for Valkey), the **cache hit ratio** (PostgreSQL's buffer cache, MySQL's InnoDB buffer pool, Valkey's keyspace hits) and, for PostgreSQL and MySQL, the **longest running statement**. A falling hit ratio usually means the working set no longer fits in memory: raise the memory limit, and the memory settings follow it. A database with a disk size also charts its **data volume used**, read every 5 minutes. Readings the engine does not answer, for example while it starts, show as gaps.
 
 ### Performance
 
@@ -298,11 +371,11 @@ The console stays quick with hundreds of databases and thousands of backups. It 
 
 ### Navigation
 
-The sidebar holds the pages you use every day: Dashboard, Databases, Backups, Servers and Events. **Needs attention** appears below them only while a database needs you, and folds away. **Settings** sits at the bottom of the menu and opens one page for everything that configures the console, with its own menu: Backup storage and Notifications, then Users, Security and Audit log, then Updates, and your Account. People who aren't admins see Backup storage and Account. For admins, a dot beside **Settings** means a new version of OpenRDS is out. **Jump to** at the top of the sidebar, or **Ctrl K** (**⌘K** on a Mac) anywhere, finds any page, setting, database or server by a few letters, and offers Create database and Add a server. Until you finish or hide it, a small Getting started card at the foot shows your progress. Collapse the sidebar to icons on a desktop; on a phone it opens as a drawer, and the settings menu becomes a row you scroll sideways. Databases show their engine's logo everywhere they're listed. The account menu at the foot holds account settings, the light, dark or system theme, and sign-out.
+The sidebar holds the pages you use every day: Dashboard, Databases, Backups, Servers and Events. **Needs attention** appears below them only while a database needs you, and folds away. **Settings** sits at the bottom of the menu and opens one page for everything that configures the console, with its own menu: Backup storage, Alarms and Notifications, then Users, Security and Audit log, then Updates, and your Account. People who aren't admins see Backup storage, Alarms and Account. For admins, a dot beside **Settings** means a new version of OpenRDS is out. **Jump to** at the top of the sidebar, or **Ctrl K** (**⌘K** on a Mac) anywhere, finds any page, setting, database or server by a few letters, and offers Create database and Add a server. Until you finish or hide it, a small Getting started card at the foot shows your progress. Collapse the sidebar to icons on a desktop; on a phone it opens as a drawer, and the settings menu becomes a row you scroll sideways. Databases show their engine's logo everywhere they're listed. The account menu at the foot holds account settings, the light, dark or system theme, and sign-out.
 
 ## Where state lives
 
-- `openrds_control` is the Docker volume mounted at `/var/lib/openrds`. It holds the API key (`admin-token`), accounts (`users.json`, with password hashes), sessions (`sessions.json`, with only a hash of each browser's secret), security settings (`security.json`), the audit log (`audit/`), the last update's progress (`update/run.json`), instance metadata and database passwords, backup storage settings (`offsite.json`), notification settings (`notifications.json`), the TLS certificate authority and database certificates (`tls/`), generated Compose overrides, activity history, metric history, and completed backups.
+- `openrds_control` is the Docker volume mounted at `/var/lib/openrds`. It holds the API key (`admin-token`), accounts (`users.json`, with password hashes), sessions (`sessions.json`, with only a hash of each browser's secret), security settings (`security.json`), the audit log (`audit/`), the last update's progress (`update/run.json`), instance metadata and database passwords, backup storage settings (`offsite.json`) and the keys that encrypt its copies (`backup-keys.json`), notification settings (`notifications.json`), alarms (`alarms.json`, and the ones firing in `alarm-state.json`), engine patch checks (`patches.json`), restore drill results (`drills.json`), the TLS certificate authority and database certificates (`tls/`), generated Compose overrides, activity history, metric history, and completed backups.
 - Each database has its own named data volume. Its internal Compose project name is in `instances/<name>.json` in the control volume. Treat this metadata as secret.
 - The control plane uses the host Docker socket to operate these projects and read their statistics, and Docker over SSH for other servers; anyone with shell access to the server, the API key or an administrator account is a trusted operator.
 - Other servers are in `servers/`, and the console's SSH key, pinned host keys and SSH settings in `ssh/`. The key opens Docker on every server, so treat the control volume as secret.
