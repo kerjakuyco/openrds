@@ -817,8 +817,23 @@ def exercise_accounts():
             api(f"users/{user_id}", "DELETE")
 
 
+def exercise_updates():
+    # The console knows the commit it was built from and looks for newer ones;
+    # a smoke test never starts an update.
+    expected = cli("git", "rev-parse", "HEAD")
+    assert api("update")["version"]["revision"] == expected
+    assert cli("docker", "compose", "exec", "-T", "openrds", "openrds", "version") == expected
+    view = api("update?check=1")
+    assert view["checkedAt"] and view["version"]["revision"] == expected, view
+    # Local changes, a checkout without a branch (as in CI) or no network only explain why.
+    assert view["available"] == (not view.get("reason") and view["behind"] > 0), view
+    print("updates: on", view["version"]["short"], "| behind", view["behind"], "|",
+          view.get("reason") or view.get("checkError") or "ready", flush=True)
+
+
 if __name__ == "__main__":
     exercise_accounts()
+    exercise_updates()
     host = api("host")
     assert host["cpus"] > 0 and host["memoryBytes"] > 0
     quota = host["volumeQuota"]["state"]

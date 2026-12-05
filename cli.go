@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,9 @@ directory:
 
   docker compose exec openrds openrds api-key
       Print the API key that scripts send as "Authorization: Bearer <key>".
+
+  docker compose exec openrds openrds version
+      Print the commit this OpenRDS was built from.
 `
 
 // command runs a maintenance command and returns the process exit code.
@@ -55,6 +59,11 @@ func command(args []string, out, errOut io.Writer) int {
 		return 0
 	case "gateway":
 		return runGateway(out, errOut)
+	case "update-run": // started by the console for an update from the dashboard
+		return runUpdate(errOut)
+	case "version":
+		fmt.Fprintln(out, cmp.Or(revision, "unknown: built without OPENRDS_REVISION"))
+		return 0
 	case "help", "-h", "--help":
 		fmt.Fprint(out, helpText)
 		return 0

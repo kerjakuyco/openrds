@@ -4,6 +4,8 @@ services:
     build:
       context: .
       target: runtime
+      args:
+        OPENRDS_REVISION: ${OPENRDS_REVISION:-}
     init: true
     restart: unless-stopped
     stop_grace_period: 30s
@@ -13,16 +15,21 @@ services:
       OPENRDS_DISK_HELPER_IMAGE: openrds-disk-helper:local
       OPENRDS_POOLER_IMAGE: openrds-pooler:local
       OPENRDS_METRICS_INTERVAL: ${OPENRDS_METRICS_INTERVAL:-30s}
+      OPENRDS_UPDATE_CHECK_INTERVAL: ${OPENRDS_UPDATE_CHECK_INTERVAL:-6h}
       OPENRDS_PUBLIC_PORT: ${OPENRDS_PORT:-8080}
+      OPENRDS_SOURCE_DIR: /opt/openrds/source
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - control:/var/lib/openrds
+      # This folder: updates from the dashboard move it forward and rebuild.
+      - .:/opt/openrds/source
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 10s
       timeout: 3s
       retries: 6
-      start_period: 5s
+      # Starting can take a while when many disk images attach; a crash still shows at once.
+      start_period: 120s
     logging:
       driver: json-file
       options:

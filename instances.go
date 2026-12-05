@@ -784,6 +784,8 @@ type hostInfo struct {
 	BackupDisk  *diskInfo    `json:"backupDisk,omitempty"`
 	// Notification channels set up, so the dashboard can suggest one.
 	NotificationChannels int `json:"notificationChannels"`
+	// A newer OpenRDS, or an update that runs.
+	Update *updateSummary `json:"update,omitempty"`
 }
 
 // Space on the disk that holds backups. Backups stop below the reserve.
@@ -803,6 +805,7 @@ func (m *manager) host(ctx context.Context) (hostInfo, error) {
 	}
 	host := hostInfo{Name: info.Name, CPUs: info.CPUs, MemoryBytes: info.MemoryBytes, Version: info.Version}
 	host.VolumeQuota = m.volumeQuota(ctx, localServer)
+	host.Update = m.updateSummary()
 	if free, total, ok := m.space(m.backupDir()); ok {
 		host.BackupDisk = &diskInfo{free, total, backupReserve(total)}
 	}

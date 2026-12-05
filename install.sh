@@ -20,14 +20,36 @@ ask() {
 }
 
 os=$(uname -s)
-here=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || here=$(pwd)
+# Run as a file, the script may sit in a checkout. Piped from curl ($0 is the
+# shell), it always fetches, even when started inside ~/openrds.
+case "$0" in
+  *install.sh) here=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || here=$(pwd) ;;
+  *) here=/nonexistent ;;
+esac
 
-# 1. Fetch the source when this script was downloaded on its own.
+# 1. Fetch the source when this script was downloaded on its own. OpenRDS
+#    updates itself with git, so the installer adds git when it's missing.
 if [ ! -f "$here/compose.yaml" ]; then
   dir="${OPENRDS_DIR:-$HOME/openrds}"
+  if ! command -v git >/dev/null 2>&1 && [ "$os" = Linux ] && command -v apt-get >/dev/null 2>&1 &&
+    ask "Install git, which OpenRDS uses to update itself?"; then
+    step "Installing git"
+    if [ "$(id -u)" -eq 0 ]; then
+      apt-get update -qq && apt-get install -y -qq git >/dev/null
+    else
+      sudo apt-get update -qq && sudo apt-get install -y -qq git >/dev/null
+    fi
+  fi
   if [ -d "$dir/.git" ] && command -v git >/dev/null 2>&1; then
     step "Updating OpenRDS in $dir"
     git -C "$dir" pull --ff-only
+  elif [ -f "$dir/compose.yaml" ] && command -v git >/dev/null 2>&1; then
+    # A copy downloaded without git becomes a checkout, so it can update itself.
+    step "Updating OpenRDS in $dir"
+    git -C "$dir" init --quiet
+    git -C "$dir" remote add origin "$REPO.git" 2>/dev/null || git -C "$dir" remote set-url origin "$REPO.git"
+    git -C "$dir" fetch --quiet --depth 1 origin main
+    git -C "$dir" checkout --quiet --force -B main origin/main
   elif command -v git >/dev/null 2>&1; then
     step "Downloading OpenRDS into $dir"
     git clone --depth 1 "$REPO.git" "$dir"
@@ -70,11 +92,14 @@ if [ "$os" = Linux ]; then
 fi
 docker compose version >/dev/null 2>&1 || die "install the Docker Compose plugin, then run this again: https://docs.docker.com/compose/install/linux/"
 
-# 3. Build and start. Existing databases, backups and accounts are kept.
+# 3. Build and start. Existing databases, backups and accounts are kept. The
+#    commit goes into the build, so the console knows which version it runs.
+OPENRDS_REVISION=$(git -c safe.directory='*' -C "$here" rev-parse HEAD 2>/dev/null || true)
+export OPENRDS_REVISION
 step "Building OpenRDS (the first time takes a few minutes)"
 docker compose --profile helper build --quiet
 step "Starting OpenRDS"
-docker compose up --detach --wait --wait-timeout 180
+docker compose up --detach --wait --wait-timeout 300
 address=$(docker compose port openrds 8080)
 port=${address##*:}
 status=$(docker compose exec -T openrds wget -qO- http://127.0.0.1:8080/api/status 2>/dev/null || true)
@@ -93,4 +118,5 @@ fi
 case "$status" in
   *'"setup":true'*) printf '\nOpen it now and create your administrator account.\n' ;;
 esac
+printf '\nNew versions: Settings → Updates in the console, or run this installer again.\n'
 printf '\nForgot the administrator password later? From %s run:\n  docker compose exec openrds openrds reset-password YOUR_USERNAME\n' "$here"

@@ -125,7 +125,7 @@ func (m *manager) dueBackups(ctx context.Context, now time.Time) []string {
 			continue // stopped databases are not backed up; a starting one is retried
 		}
 		m.mu.Lock()
-		if !m.busy[r.Name] && !m.attempts[attempt].Equal(opened) {
+		if !m.busy[r.Name] && !m.updating && !m.attempts[attempt].Equal(opened) {
 			m.attempts[attempt] = opened
 			due = append(due, r.Name)
 		}

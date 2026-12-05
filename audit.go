@@ -702,6 +702,7 @@ var auditActions = map[string]string{
 	"DELETE /api/session":                              "Sign out",
 	"POST /api/session/confirm":                        "Confirm password",
 	"PUT /api/security":                                "Change security settings",
+	"POST /api/update":                                 "Start OpenRDS update",
 	"GET /api/audit/export":                            "Export audit log",
 }
 

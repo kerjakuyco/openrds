@@ -162,6 +162,8 @@ type manager struct {
 	moving      map[string]moveStep // moves running now, by database
 	sec         securityState       // console security settings; see policy.go
 	audit       *auditLog           // who did what; see audit.go
+	updates     updateState         // new versions and the update that runs; see update.go
+	updating    bool                // an update runs, so operations wait
 }
 
 func openManager(dir, templates string, docker dockerRunner) (*manager, error) {
@@ -364,6 +366,9 @@ func (m *manager) begin(name string, create *instanceSpec, restoring bool) (reco
 	}
 	if m.busy[name] {
 		return r, nil, errBusy
+	}
+	if m.updating {
+		return r, nil, errUpdating
 	}
 	if create != nil {
 		if err := checkSpec(*create); err != nil {

@@ -65,6 +65,7 @@ func main() {
 	go m.sampleMetrics(ctx)
 	go m.syncAllImages(ctx) // an updated console brings new helper images
 	go sessions.flushEvery(ctx, m.security)
+	go m.watchUpdates(ctx)
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
 	log.Printf("OpenRDS listening on %s", srv.Addr)
