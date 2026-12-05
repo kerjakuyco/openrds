@@ -6,7 +6,7 @@ How to create, secure, change, back up and monitor databases with OpenRDS. New t
 
 ## Create and connect
 
-1. Choose **Databases → Create database**. Pick PostgreSQL, MySQL or Valkey and an engine version (the stable one is selected; the latest is one click away), and a template: **Production** (daily backups kept 7 days, deletion protection, 2 vCPU · 4 GiB) or **Dev and test** (backups kept 1 day, 0.5 vCPU · 512 MiB). Then adjust the size, data volume limit, host port, backup window, engine parameters and tags. The summary shows how the CPU and memory limits add up against the host before you create anything.
+1. Choose **Databases → Create database** and go through four steps. **Engine:** PostgreSQL, MySQL or Valkey and an engine version (the stable one is selected; the latest is one click away), a template, and a name. **Production** keeps daily backups for 7 days, turns on deletion protection and starts at 2 vCPU · 4 GiB; **Dev and test** keeps backups for 1 day at 0.5 vCPU · 512 MiB. **Size:** the CPU and memory limits, the data volume limit and, with more than one server, where it runs. **Access and backups:** the host port, Require TLS, the backup window and the maintenance window. **Review:** every choice with **Edit** to go back to its step, then deletion protection, engine parameters and tags if you want them, and **Create database**. **Next**, or Enter, checks a step before moving on. On a wide screen, a summary beside the steps shows how the CPU and memory limits add up against the host before you create anything.
 2. Open the database. Its **Overview** shows the last hour of CPU, memory, connections and throughput, where to connect, replicas, pooling, backups and recent events. The **Connect** tab (or the **Connect** button at the top) shows the connection string to copy, with the password hidden until you show or copy it, and a second one for the internet while public access is on. **Code examples and options** has ready snippets for Node.js, Python, Go, Prisma, Django, Laravel, Java and command-line clients, and lets you connect as another database user. Viewers see a placeholder instead of the password. From your computer, open an SSH tunnel to the port first: `ssh -N -L PORT:127.0.0.1:PORT you@your-server`.
 3. PostgreSQL and MySQL create the database `app` and user `openrds`. Valkey uses Redis database `0` and the `default` user; any Redis client can connect.
 
@@ -109,7 +109,7 @@ A **read replica** is a read-only copy of a database that follows its changes, u
 
 ## Modify, reboot and protect
 
-For one change at a time, use the database's **Settings** tab: each setting (instance size, host port, storage, automated backups, maintenance, Require TLS, deletion protection and engine parameters) has its own **Change** button or switch, and changes that need a restart ask whether to apply now or at the next restart.
+For one change at a time, use the database's **Settings** tab. Its settings come in four groups: **Engine** (version and build), **Capacity** (instance size, host port and storage), **Backups and maintenance** (automated backups, the maintenance window, restore drills and point-in-time recovery) and **Protection** (Require TLS and deletion protection), with engine parameters and tags below. Each has its own **Change** button or switch, and changes that need a restart ask whether to apply now or at the next restart.
 
 **Modify** changes the CPU and memory limits, host port, backup retention and window, maintenance window and automatic patching, engine parameters, deletion protection, Require TLS and tags. It ends with a summary of modifications showing each attribute’s current and new value:
 
@@ -125,7 +125,7 @@ Turn on **deletion protection** to make delete fail until it is turned off. When
 
 ### Several databases at once
 
-In **Databases**, tick the databases to act on (Shift-click ticks a range, the box in the header ticks the page) and use the bar that appears above the list: **Start**, **Stop**, **Reboot**, **Snapshot**, or **Tags** to add a tag to all of them or remove one. A button shows how many databases it applies to when that isn't all of them. OpenRDS lists the databases before it starts and names the ones it skips and why, such as a database that is already running or busy with another operation. It works on three at a time, each as its own operation, so the events and the audit log show every database. The progress dialog can be closed while the work goes on. Databases that failed stay ticked, to try again. Ticks stay while you filter and page; Escape clears them. Delete stays one database at a time. On a phone the bar sits at the bottom of the screen.
+In **Databases**, tick the databases to act on (Shift-click ticks a range, the box in the header ticks the page) and use the bar that appears above the list: **Start**, **Stop**, **Reboot**, **Snapshot**, or **Tags** to add a tag to all of them or remove one. A button shows how many databases it applies to when that isn't all of them. OpenRDS lists the databases before it starts and names the ones it skips and why, such as a database that is already running or busy with another operation. It works on three at a time, each as its own operation, so the events and the audit log show every database. The progress dialog can be closed while the work goes on. Databases that failed stay ticked, to try again. Ticks stay while you filter and page; Escape clears them. Delete stays one database at a time. On a phone, tap **Select** first: tick boxes appear, a tap on a database ticks it instead of opening it, and **Done** clears the ticks. The bar sits at the bottom of the screen there.
 
 ![Bulk actions: three databases ticked, with start, stop, reboot, snapshot and tags for all of them above the list](images/bulk.png)
 
@@ -431,6 +431,15 @@ The console stays quick with hundreds of databases and thousands of backups. It 
 ### Navigation
 
 The sidebar holds the pages you use every day: Dashboard, Databases, Backups, Servers and Events. **Needs attention** appears below them only while a database needs you, and folds away. **Settings** sits at the bottom of the menu and opens one page for everything that configures the console, with its own menu: Backup storage, Alarms and Notifications, then Users, Security and Audit log, then Updates, and your Account. People who aren't admins see Backup storage, Alarms and Account. For admins, a dot beside **Settings** means a new version of OpenRDS is out. **Jump to** at the top of the sidebar, or **Ctrl K** (**⌘K** on a Mac) anywhere, finds any page, setting, database or server by a few letters, and offers Create database and Add a server. Until you finish or hide it, a small Getting started card at the foot shows your progress. Collapse the sidebar to icons on a desktop; on a phone it opens as a drawer, and the settings menu becomes a row you scroll sideways. Databases show their engine's logo everywhere they're listed. The account menu at the foot holds account settings, the light, dark or system theme, and sign-out.
+
+Further down a database's page, its tabs stay at the top of the screen. On a phone:
+
+- The database list shows a card for each database: its name, engine, tags, status, endpoint and load. The engine and server filters share one menu beside the search.
+- A database opens with a short header: its name, status, size and endpoint, then **Connect** (or **Start**), **Modify** and a menu of actions. As you scroll, a bar with its name, status and **Connect** sits above the tabs.
+- **Monitoring** starts with a row of chart names; tap one to jump to its chart.
+- Creating a database keeps **Back** and **Next** in a bar at the bottom of the screen.
+
+![OpenRDS on a phone: the database list as cards, a database with its health for the last hour, and the review step of creating one](images/phone.png)
 
 ## Where state lives
 

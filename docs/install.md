@@ -140,16 +140,15 @@ On a new server, the dashboard asks which engine you want: **PostgreSQL**, **MyS
 
 ![Pick an engine for your first database](images/first-database.png)
 
-Pick one and fill in the form:
+Pick one. The first of four steps asks for:
 
-- **Identifier:** a name such as `orders-db`.
 - **Engine version:** the stable version is selected. Pick the latest for the newest features.
 - **Template:** **Production** (backups kept 7 days, deletion protection) or **Dev and test** (smaller, backups kept 1 day).
-- **Size**, **backups** and other settings are already filled in. You can change any of them later.
+- **Identifier:** a name such as `orders-db`.
 
-Then click **Create database**. It's ready in about a minute; the first one takes longer while Docker downloads the engine.
+The next steps, **Size** and **Access and backups**, are already filled in, so **Next** is enough. You can change any of them later. The last step shows everything to check, with **Edit** beside each part. Click **Create database**. It's ready in about a minute; the first one takes longer while Docker downloads the engine.
 
-![The create database form](images/create.png)
+![The last step of creating a database: a review of every choice, each part with Edit](images/create.png)
 
 ## 6. Connect your application
 

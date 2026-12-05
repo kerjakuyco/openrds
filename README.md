@@ -34,7 +34,7 @@ Each database runs in its own container with its own volume, network and generat
 
 ## Features
 
-- **Databases in a minute.** PostgreSQL, MySQL and Valkey, from stable to latest versions, with size presets, CPU and memory limits you can change later, optional disk caps, engine parameters and tags. Memory settings such as `shared_buffers` and `innodb_buffer_pool_size` follow each database's memory limit.
+- **Databases in a minute.** PostgreSQL, MySQL and Valkey, from stable to latest versions, created in four short steps with size presets, CPU and memory limits you can change later, optional disk caps, engine parameters and tags. Memory settings such as `shared_buffers` and `innodb_buffer_pool_size` follow each database's memory limit.
 - **Backups you can rely on.** Automated backups from daily to hourly with a retention period, point-in-time recovery to any second for PostgreSQL and MySQL, manual snapshots, a final snapshot on delete, and restores into a new database. Copies go to any S3-compatible storage (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO) and can be imported on a new server after losing the old one.
 - **Backups proven to restore.** A weekly restore drill opens each database's newest backup in a temporary database nothing can reach, checks what it holds and deletes it, then marks the backup verified, or alerts you when it doesn't restore. Test any backup the same way in one click.
 - **Encrypted off-site copies.** Turn on encryption and every copy, with its WAL and binary logs, is sealed with AES-256-GCM before it leaves the server. A recovery key you keep opens them on a new server; the bucket's owner sees only noise.
@@ -47,6 +47,7 @@ Each database runs in its own container with its own volume, network and generat
 - **Easy to operate.** Monitoring charts with connections, throughput, cache hit ratio, the longest running statement and data volume use, Performance insights with the top statements and what runs now, logs and events, deletion protection, settings that apply now or at the next restart, and a dashboard that recommends what to fix. Snapshots and restores of large databases finish even if your browser disconnects, and backups never fill the disk your databases need.
 - **Made for teams.** Accounts with admin, operator and viewer roles, invitations and password resets, and a page for each person with their sessions, tokens and recent activity. Limit an operator or viewer to some databases by tag, server or name, such as only `env=staging`: the rest, with its backups and events, stays hidden from them. Everyone sees and ends their own sessions, and sensitive actions ask for the password again.
 - **Several databases at once.** Tick databases in the list, then start, stop, reboot, snapshot or tag them in one go, with each one's progress and result.
+- **At home on a phone.** Databases show as compact cards with a filters menu and **Select** to act on several. A database keeps its name, status and **Connect** in a bar above its tabs as you scroll, and the create steps keep **Back** and **Next** at your thumb.
 - **API tokens for every script.** Each person makes their own tokens with a role up to theirs and an expiry, sees when each was last used, and revokes them. Expiring tokens in use are announced a week ahead, and the shared API key can be rotated in one click.
 - **Two-factor sign-in.** A code from any authenticator app after the password, with one-time recovery codes for a lost phone. Admins can require it for administrators or for everyone, and reset it for someone who lost both.
 - **An audit log you can check.** Every sign-in, change, password reveal and refusal, with who, from which address and browser, and the outcome. Filter it, export it as CSV or JSON Lines, and check that no entry was edited or removed. Admins set password rules, session and idle timeouts, and which addresses may open the console.
@@ -83,7 +84,7 @@ A database keeps its version until you upgrade it: **Upgrade** moves it to a new
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/servers.png" alt="The Servers page: each server's status, capacity and databases, and a card to add another"><p align="center"><b>Servers</b></p></td>
-    <td width="50%"><img src="docs/images/create.png" alt="The create database form with engine, version, template and a summary of the host's allocation"><p align="center"><b>Create a database</b></p></td>
+    <td width="50%"><img src="docs/images/create.png" alt="The last step of creating a database: a review of the engine, size, access and backups, each with Edit, and the host's allocation after it"><p align="center"><b>Create a database</b></p></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/audit.png" alt="Settings → Audit log: who signed in or changed what, from which address and browser, and the outcome"><p align="center"><b>Audit log</b></p></td>
@@ -104,6 +105,9 @@ A database keeps its version until you upgrade it: **Upgrade** moves it to a new
   <tr>
     <td width="50%"><img src="docs/images/bulk.png" alt="Bulk actions: three databases ticked in the list, with start, stop, reboot, snapshot and tags for all of them above it"><p align="center"><b>Several databases at once</b></p></td>
     <td width="50%"><img src="docs/images/tokens.png" alt="Personal API tokens on the account page: role, last use, expiry and a token expiring soon"><p align="center"><b>Personal API tokens</b></p></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/images/phone.png" alt="OpenRDS on a phone: the database list as cards, a database with its health for the last hour, and the review step of creating one"><p align="center"><b>On a phone</b></p></td>
   </tr>
 </table>
 
