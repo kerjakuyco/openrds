@@ -870,10 +870,15 @@ func (m *manager) patchesView() (patchesView, error) {
 
 func patchRoutes(add func(string, int, endpoint), m *manager) {
 	add("GET /api/patches", roleViewer, func(w http.ResponseWriter, r *http.Request) error {
+		x, err := m.reachOf(r.Context())
+		if err != nil {
+			return err
+		}
 		v, err := m.patchesView()
 		if err != nil {
 			return err
 		}
+		x.patches(&v)
 		sendJSON(w, 200, v)
 		return nil
 	})

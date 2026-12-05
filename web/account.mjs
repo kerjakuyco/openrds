@@ -2,6 +2,8 @@
 import { h, icon, api, panel, keyValues, alertBox, setAlert, toast, avatar, ROLES, nextId, modal, dataTable, empty, chip, ago, when, btn } from "./lib.mjs";
 import { state, subscribe } from "./store.mjs";
 import { twoFactorPanel } from "./twofactor.mjs";
+import { tokensPanel } from "./tokens.mjs";
+import { scoped, scopeText } from "./scope.mjs";
 
 export function passwordField(label, { autocomplete = "new-password", hint = "" } = {}) {
   const input = h("input", { type: "password", id: nextId("pw"), autocomplete, required: true, maxlength: "128" });
@@ -111,6 +113,7 @@ export function accountView({ onIdentity }) {
           return "Saved.";
         }),
         panel("Your access", {}, keyValues([["Username", me.username], ["Role", role.label]], "cols-2"), h("p", { class: "muted" }, role.text),
+          me.role !== "admin" && scoped(me.scope) ? h("p", { class: "note-line" }, icon("lock"), h("span", null, `Only databases ${scopeText(me.scope)}.`)) : null,
           h("p", { class: "muted" }, "Only an admin can change it."))),
       h("div", { class: "tab-grid" },
         formPanel("Password", "Signs you out everywhere else.", [current, next, again], "Change password", async () => {
@@ -121,6 +124,7 @@ export function accountView({ onIdentity }) {
           return "Password changed. Other sessions were signed out.";
         }),
         twoFactorPanel(me, { onIdentity })),
+      tokensPanel({ me, list: async () => (await api("account/tokens")).tokens }),
       sessions);
   }
   render();

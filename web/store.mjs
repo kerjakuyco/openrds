@@ -6,7 +6,7 @@ import { api, toast } from "./lib.mjs";
 
 export const state = {
   instances: null, backups: null, activity: null, failures: null, host: null, engines: null, users: null, servers: null,
-  me: null, signedIn: false, syncedAt: 0, problems: [],
+  tokens: null, me: null, signedIn: false, syncedAt: 0, problems: [],
 };
 
 // When this browser last opened Events; failures since then get a badge.
@@ -37,12 +37,13 @@ const RESOURCES = {
   storage: () => "storage",
   servers: () => "servers",
   users: () => "users",
+  tokens: () => "account/tokens", // the signed-in person's, for the dashboard's expiry reminders
 };
 
 export async function sync() {
   if (!state.signedIn) return;
   const id = ++syncID;
-  const keys = Object.keys(RESOURCES).filter(k => k !== "users" || can("admin"));
+  const keys = Object.keys(RESOURCES).filter(k => (k !== "users" || can("admin")) && (k !== "tokens" || !state.me?.token));
   const results = await Promise.allSettled(keys.map(k => api(RESOURCES[k](), { background: true })));
   if (id !== syncID || !state.signedIn) return;
   const changed = new Set(), problems = [];

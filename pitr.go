@@ -762,6 +762,15 @@ func pitrRoutes(add func(string, int, endpoint), m *manager) {
 			return err
 		}
 		noteAudit(r.Context(), "", "New database: "+req.Name)
+		if scopeFrom(r.Context()) != nil {
+			src, err := m.record(r.PathValue("name"))
+			if err != nil {
+				return err
+			}
+			if err := m.allowNew(r.Context(), req.Name, src.Tags, src.Server); err != nil {
+				return err
+			}
+		}
 		if err := m.restoreToTime(r.Context(), r.PathValue("name"), req); err != nil {
 			return err
 		}

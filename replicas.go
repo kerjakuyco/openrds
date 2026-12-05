@@ -1157,6 +1157,15 @@ func replicaRoutes(add func(string, int, endpoint), m *manager) {
 			return err
 		}
 		noteAudit(r.Context(), "", "Replica: "+req.Name)
+		if scopeFrom(r.Context()) != nil {
+			src, err := m.record(r.PathValue("name"))
+			if err != nil {
+				return err
+			}
+			if err := m.allowNew(r.Context(), req.Name, src.Tags, cmp.Or(req.Server, src.Server)); err != nil {
+				return err
+			}
+		}
 		if err := m.createReplica(r.Context(), r.PathValue("name"), req); err != nil {
 			return err
 		}

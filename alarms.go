@@ -770,8 +770,13 @@ func (m *manager) alarmsView() (alarmsView, error) {
 
 func alarmRoutes(add func(string, int, endpoint), m *manager) {
 	add("GET /api/alarms", roleViewer, func(w http.ResponseWriter, r *http.Request) error {
+		x, err := m.reachOf(r.Context())
+		if err != nil {
+			return err
+		}
 		v, err := m.alarmsView()
 		if err == nil {
+			x.alarms(&v)
 			sendJSON(w, 200, v)
 		}
 		return err

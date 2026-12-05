@@ -67,6 +67,7 @@ function recommendations(dbs, now, host) {
   for (const d of dbs.filter(d => d.lastDrill && !d.lastDrill.ok)) {
     add("warn", `${d.name}: a backup didn’t restore`, `Restore drill ${ago(d.lastDrill.at, now)}: ${d.lastDrill.detail}`, `#/databases/${d.name}/backups`, "Review");
   }
+  tokenReminders(now).forEach(r => add(...r));
   for (const d of dbs.filter(d => d.applied)) add("info", `${d.name} needs a restart`, "To apply new settings.", `#/databases/${d.name}/configuration`, "Review");
   const ready = dbs.filter(d => d.patch && !d.autoPatch); // automatic ones apply in their window
   if (ready.length === 1) add("info", `Engine patch ready for ${ready[0].name}`, patchContext(ready[0]), `#/databases/${ready[0].name}/configuration`, "Review");
@@ -91,6 +92,20 @@ function recommendations(dbs, now, host) {
   if (state.storage?.failed) add("warn", `${plural(state.storage.failed, "backup")} not copied to storage`, state.storage.lastError || "Copies failed.", "#/settings/backup-storage", "Review");
   const uncapped = dbs.filter(d => isLive(d) && !d.memoryMiB);
   if (uncapped.length) add("info", `${plural(uncapped.length, "database")} without a memory limit`, "One could slow the others.", uncapped.length === 1 ? `#/databases/${uncapped[0].name}/modify` : "#/databases", "Review");
+  return out;
+}
+
+// The signed-in person's API tokens that expire within a week, and the ones
+// in use that just expired.
+function tokenReminders(now) {
+  const tokens = state.tokens?.tokens || [];
+  const out = [];
+  const soon = tokens.filter(t => t.state === "expiring");
+  if (soon.length === 1) out.push(["warn", `API token “${soon[0].name}” expires ${ago(soon[0].expiresAt, now)}`, "Make a new secret for it, then update what uses it.", "#/settings/account", "Review"]);
+  else if (soon.length) out.push(["warn", `${plural(soon.length, "API token")} expire this week`, soon.map(t => t.name).join(", "), "#/settings/account", "Review"]);
+  const week = 7 * 86400000;
+  const ended = tokens.filter(t => t.state === "expired" && now - Date.parse(t.expiresAt) < week && t.lastUsedAt && Date.parse(t.expiresAt) - Date.parse(t.lastUsedAt) < week);
+  for (const t of ended) out.push(["warn", `API token “${t.name}” expired`, `It was in use until ${ago(t.lastUsedAt, now)}. Scripts that send it now fail.`, "#/settings/account", "Review"]);
   return out;
 }
 
@@ -160,7 +175,7 @@ export function dashboardView() {
       list.length ? h("ul", { class: "attention" }, list.slice(0, 4).map(r => h("li", { class: r.tone },
         icon(r.tone === "critical" ? "error" : r.tone === "warn" ? "alert" : "info"),
         h("div", null, h("strong", null, r.title), h("p", { class: "muted" }, r.detail)),
-        can("operator") || r.href.endsWith("/logs") ? h("a", { class: "btn small", href: r.href }, r.action) : null)))
+        can("operator") || r.href.endsWith("/logs") || r.href === "#/settings/account" ? h("a", { class: "btn small", href: r.href }, r.action) : null)))
         : h("div", { class: "all-good" }, icon("ok"), h("div", null, h("strong", null, "All clear"), h("p", { class: "muted" }, "Nothing needs you."))));
 
     const scheduled = dbs.filter(d => d.backupRetentionDays).length;

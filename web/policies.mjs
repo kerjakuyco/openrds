@@ -5,6 +5,7 @@ import { can } from "./store.mjs";
 import { field, select } from "./forms.mjs";
 import { rulesEditor } from "./security.mjs";
 import { formPanel } from "./account.mjs";
+import { apiKeyPanel } from "./tokens.mjs";
 
 const LENGTHS = [10, 12, 14, 16, 20].map(n => [n, `${n} characters`]);
 const HOURS = [[1, "1 hour"], [4, "4 hours"], [8, "8 hours"], [12, "12 hours"], [24, "1 day"], [72, "3 days"], [168, "1 week"]];
@@ -99,7 +100,7 @@ export function securityView() {
       field("Keep entries for", keep, { hint: "Older months are deleted." }),
     ], "Save", () => save({ auditRetentionDays: Number(keep.value) }));
 
-    el.replaceChildren(head, facts, h("div", { class: "tab-grid" }, passwords, twoFactor), h("div", { class: "tab-grid" }, sessions, audit), access);
+    el.replaceChildren(head, facts, h("div", { class: "tab-grid" }, passwords, twoFactor), h("div", { class: "tab-grid" }, sessions, audit), access, apiKeyPanel());
   }
 
   api("security").then(render, (err) => el.replaceChildren(head, panel("Security", {}, empty("error", "Could not load settings", err.message))));

@@ -47,7 +47,8 @@ type auditEntry struct {
 	At      time.Time `json:"at"`
 	Actor   string    `json:"actor,omitempty"`   // username, "API key" or "command line"; empty before sign-in
 	ActorID string    `json:"actorId,omitempty"` // the account
-	Via     string    `json:"via,omitempty"`     // console, API key or command line
+	Via     string    `json:"via,omitempty"`     // console, API key, API token or command line
+	Token   string    `json:"token,omitempty"`   // the personal API token's name
 	Role    string    `json:"role,omitempty"`
 	IP      string    `json:"ip,omitempty"`
 	Agent   string    `json:"userAgent,omitempty"`
@@ -351,13 +352,14 @@ func (l *auditLog) prune(now time.Time) {
 type auditQuery struct {
 	page
 	actor, result string
+	target        string   // what the entry is about, such as an account's username
 	words         []string // each must appear in the entry, in any case
 	since, until  time.Time
 }
 
 // Whether a query lets every entry through.
 func (q auditQuery) all() bool {
-	return q.actor == "" && q.result == "" && len(q.words) == 0 && q.since.IsZero() && q.until.IsZero()
+	return q.actor == "" && q.target == "" && q.result == "" && len(q.words) == 0 && q.since.IsZero() && q.until.IsZero()
 }
 
 type auditPage struct {
@@ -372,7 +374,7 @@ type auditPage struct {
 }
 
 func readAuditQuery(q url.Values) (auditQuery, error) {
-	aq := auditQuery{page: page{limit: defaultPageSize}, actor: q.Get("actor"), result: q.Get("result"), words: strings.Fields(strings.ToLower(q.Get("q")))}
+	aq := auditQuery{page: page{limit: defaultPageSize}, actor: q.Get("actor"), target: q.Get("target"), result: q.Get("result"), words: strings.Fields(strings.ToLower(q.Get("q")))}
 	if q.Has("limit") || q.Has("offset") {
 		p, _, err := readPage(q)
 		if err != nil {
@@ -398,6 +400,7 @@ func readAuditQuery(q url.Values) (auditQuery, error) {
 func (e *auditEntry) matches(q auditQuery) bool {
 	switch {
 	case q.actor != "" && e.Actor != q.actor && e.ActorID != q.actor,
+		q.target != "" && e.Target != q.target,
 		q.result != "" && e.Result != q.result,
 		!q.since.IsZero() && e.At.Before(q.since),
 		!q.until.IsZero() && !e.At.Before(q.until):
@@ -405,7 +408,7 @@ func (e *auditEntry) matches(q auditQuery) bool {
 	}
 	for _, word := range q.words {
 		if !containsFold(e.Action, word) && !containsFold(e.Target, word) && !containsFold(e.Detail, word) && !containsFold(e.Actor, word) &&
-			!containsFold(e.IP, word) && !containsFold(e.Request, word) && !containsFold(e.Via, word) {
+			!containsFold(e.IP, word) && !containsFold(e.Request, word) && !containsFold(e.Via, word) && !containsFold(e.Token, word) {
 			return false
 		}
 	}
@@ -716,6 +719,12 @@ var auditActions = map[string]string{
 	"DELETE /api/account/two-factor":                   "Turn off two-factor sign-in",
 	"POST /api/account/two-factor/recovery-codes":      "Create new recovery codes",
 	"DELETE /api/users/{id}/two-factor":                "Reset user’s two-factor sign-in",
+	"PUT /api/users/{id}/scope":                        "Change user’s access",
+	"POST /api/account/tokens":                         "Create API token",
+	"POST /api/account/tokens/{id}/regenerate":         "Regenerate API token",
+	"DELETE /api/account/tokens/{id}":                  "Revoke API token",
+	"DELETE /api/users/{id}/tokens/{token}":            "Revoke user’s API token",
+	"POST /api/api-key/rotate":                         "Rotate API key",
 	"PUT /api/security":                                "Change security settings",
 	"POST /api/update":                                 "Start OpenRDS update",
 	"GET /api/audit/export":                            "Export audit log",
@@ -728,6 +737,8 @@ func auditActor(id identity) (actor, via string) {
 		return id.Client, "command line"
 	case id.Token:
 		return "API key", "API key"
+	case id.TokenID != "":
+		return id.Username, "API token"
 	default:
 		return id.Username, "console"
 	}
@@ -739,7 +750,7 @@ func auditFrom(ctx context.Context, action, target, result, detail string) audit
 	e := auditEntry{IP: info.IP, Agent: info.Agent, Action: action, Target: target, Result: result, Detail: detail}
 	if id, ok := identityFrom(ctx); ok {
 		e.Actor, e.Via = auditActor(id)
-		e.ActorID, e.Role = id.ID, id.Role
+		e.ActorID, e.Role, e.Token = id.ID, id.Role, id.TokenName
 	}
 	return e
 }

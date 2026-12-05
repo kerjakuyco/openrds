@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -103,9 +104,14 @@ func (f endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func handler(m *manager, a auth) http.Handler {
 	a.settings = m.security
+	if a.tokens == nil {
+		a.tokens = openTokens(filepath.Join(m.dir, "tokens.json"))
+	}
 	a.accounts.policy = func() passwordPolicy { return m.security().passwords() }
 	api := http.NewServeMux()
-	add := func(pattern string, level int, h endpoint) { api.Handle(pattern, a.guard(pattern, level, h)) }
+	add := func(pattern string, level int, h endpoint) {
+		api.Handle(pattern, a.guard(pattern, level, m.scoped(pattern, h)))
+	}
 	add("GET /api/host", roleViewer, func(w http.ResponseWriter, r *http.Request) error {
 		host, err := m.host(r.Context())
 		if err == nil {
@@ -114,9 +120,13 @@ func handler(m *manager, a auth) http.Handler {
 		return err
 	})
 	add("GET /api/instances", roleViewer, func(w http.ResponseWriter, r *http.Request) error {
+		x, err := m.reachOf(r.Context())
+		if err != nil {
+			return err
+		}
 		items, err := m.instances(r.Context())
 		if err == nil {
-			sendJSON(w, 200, items)
+			sendJSON(w, 200, x.instances(items))
 		}
 		return err
 	})
@@ -130,6 +140,9 @@ func handler(m *manager, a auth) http.Handler {
 			return err
 		}
 		noteAudit(r.Context(), spec.Name, "")
+		if err := m.allowNew(r.Context(), spec.Name, spec.Tags, spec.Server); err != nil {
+			return err
+		}
 		if err := m.prepareNetwork(&spec); err != nil {
 			return err
 		}
@@ -163,6 +176,15 @@ func handler(m *manager, a auth) http.Handler {
 		var mod modification
 		if err := decode(w, r, &mod); err != nil {
 			return err
+		}
+		if mod.Tags != nil && scopeFrom(r.Context()) != nil {
+			db, err := m.record(r.PathValue("name"))
+			if err != nil {
+				return err
+			}
+			if err := m.allowNew(r.Context(), db.Name, mod.Tags, db.Server); err != nil {
+				return err
+			}
 		}
 		result, err := m.modify(r.Context(), r.PathValue("name"), mod)
 		if err == nil {
@@ -325,6 +347,13 @@ func handler(m *manager, a auth) http.Handler {
 		if err != nil {
 			return err
 		}
+		x, err := m.reachOf(r.Context())
+		if err != nil {
+			return err
+		}
+		if x != nil {
+			q.allow = x.event
+		}
 		if !paged {
 			q.limit = len(all)
 			sendJSON(w, 200, queryEvents(all, q).Items)
@@ -341,6 +370,13 @@ func handler(m *manager, a auth) http.Handler {
 		set, err := m.library()
 		if err != nil {
 			return err
+		}
+		x, err := m.reachOf(r.Context())
+		if err != nil {
+			return err
+		}
+		if x != nil {
+			q.allow = x.backup
 		}
 		if !paged {
 			q.limit = len(set.all)
@@ -401,6 +437,9 @@ func handler(m *manager, a auth) http.Handler {
 		}
 		spec := body.instanceSpec
 		noteAudit(r.Context(), spec.Name, "From a backup of "+b.Name)
+		if err := m.allowNew(r.Context(), spec.Name, spec.Tags, spec.Server); err != nil {
+			return err
+		}
 		if spec.Parameters == nil {
 			spec.Parameters = maps.Clone(b.Parameters) // omitted or null inherits; {} restores defaults
 		}
@@ -501,9 +540,13 @@ func handler(m *manager, a auth) http.Handler {
 	securityRoutes(add, m, a)
 	updateRoutes(add, m)
 	add("GET /api/storage/backups", roleOperator, func(w http.ResponseWriter, r *http.Request) error {
+		x, err := m.reachOf(r.Context())
+		if err != nil {
+			return err
+		}
 		list, err := m.remoteBackups(r.Context())
 		if err == nil {
-			sendJSON(w, 200, list)
+			sendJSON(w, 200, x.remote(list))
 		}
 		return err
 	})
@@ -534,13 +577,17 @@ func handler(m *manager, a auth) http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })
 	accountRoutes(mux, add, m, a)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		id, ok := a.identify(r)
-		if !ok {
+		id, err := a.identify(r)
+		if err != nil {
 			if r.Header.Get("Authorization") != "" {
-				ip := requestInfoFrom(r.Context()).IP
-				m.audit.addLimited("key\x00"+ip, auditFrom(r.Context(), "Use the API", "", "denied", "The API key was not accepted."))
+				ctx := r.Context()
+				if id.ID != "" { // a token that stopped working, recorded under its owner
+					ctx = withIdentity(ctx, id)
+				}
+				ip := requestInfoFrom(ctx).IP
+				m.audit.addLimited("key\x00"+ip, auditFrom(ctx, "Use the API", "", "denied", describe(err)))
 			}
-			sendError(w, fail(401, "Sign in to continue."))
+			sendError(w, err)
 			return
 		}
 		if id.Session != "" {

@@ -1213,9 +1213,11 @@ dl.rows .row.tight { gap: 8px }
 @media (max-width: 380px) { .health { grid-template-columns: minmax(0, 1fr) } }
 
 /* page entrance: panels settle in one after another */
-.overview > *, .fleet-layout > * { animation: page-in .3s var(--ease) both }
+/* backwards, not both: a held transform would make these the containing
+   block of fixed children, such as the bulk bar on phones */
+.overview > *, .fleet-layout > * { animation: page-in .3s var(--ease) backwards }
 .overview > *:nth-child(2) { animation-delay: .05s }
-.overview-grid > .stack-gap > * { animation: page-in .3s var(--ease) both }
+.overview-grid > .stack-gap > * { animation: page-in .3s var(--ease) backwards }
 .overview-grid > .stack-gap > *:nth-child(2) { animation-delay: .06s }
 .overview-grid > .stack-gap > *:nth-child(3) { animation-delay: .12s }
 
@@ -1305,7 +1307,7 @@ dl.rows .row.tight { gap: 8px }
 .update-foot { justify-content: space-between; gap: 12px 16px }
 .update-foot .note-line { flex: 1 1 320px }
 .move-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; margin: 0 3px }
-.hint.warn-text { color: var(--warn) }
+.hint.warn-text, .stack small.warn-text { color: var(--warn) }
 
 /* ---------- jump to (Ctrl/Cmd K) */
 .palette { width: min(620px, calc(100vw - 32px)); max-height: min(560px, calc(100dvh - 120px)); margin: 12vh auto auto; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-pop); overflow: hidden; display: flex; flex-direction: column }
@@ -1428,3 +1430,56 @@ dialog.modal.confirm-dialog { width: min(440px, calc(100% - 24px)) }
 .tf-steps .disclosure .btn { margin-bottom: 2px }
 .intro-steps li.done { color: var(--ink) }
 .intro-steps li.done .dot { background: var(--accent); border-color: var(--accent); color: var(--on-accent) }
+
+/* Scoped access */
+.scope-chips { display: flex; flex-wrap: wrap; gap: 6px }
+.scope-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; font-family: var(--mono); background: var(--surface-2) }
+.scope-chip .icon { width: 13px; height: 13px; color: var(--muted) }
+.scope-body { gap: 10px }
+.scope-body p { margin: 0 }
+.scope-rules { display: grid; gap: 8px; margin-top: 4px }
+.scope-rules .field-label { margin: 8px 0 0 }
+.scope-rules > .btn { justify-self: start }
+.scope-servers { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px }
+.scope-line { display: inline-flex; align-items: center; gap: 4px; color: var(--muted) }
+.scope-line .icon { width: 12px; height: 12px }
+.role-stack { align-items: flex-start }
+.scope-note { margin-top: 4px }
+
+/* Bulk actions on the databases list */
+table.fleet th.c-pick, table.fleet td.c-pick { width: 1%; padding-right: 0 }
+table.fleet.pickable th:nth-child(2), table.fleet.pickable td:nth-child(2) { padding-left: 10px }
+label.pick { display: grid; place-items: center; width: 32px; height: 32px; margin: -8px -8px -8px -10px; border-radius: 8px; cursor: pointer }
+@media (hover: hover) { label.pick:hover { background: var(--surface-3) } }
+tbody tr.fleet-row.picked td { background: color-mix(in srgb, var(--accent-soft) 70%, transparent) }
+tbody tr.fleet-row.picked td:first-child { box-shadow: inset 3px 0 0 var(--accent) }
+.bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--accent-soft); animation: fade-in .15s var(--ease) }
+.bulk-count { display: grid; margin: 0; font-size: 13.5px; line-height: 1.25 }
+.bulk-count small { font-size: 12px; color: var(--muted) }
+.bulk-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0 }
+.bulk-actions .btn .seg-count { margin-left: 2px }
+.bulk-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); max-height: 264px; overflow: auto; background: var(--surface) }
+.bulk-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line) }
+.bulk-list li:first-child { border-top: 0 }
+.bulk-list li .stack strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.bulk-list.bulk-progress { max-height: 340px }
+.bulk-state { display: grid; justify-items: end; gap: 2px; text-align: right; max-width: 260px }
+.bulk-state small { font-size: 12px; color: var(--critical); overflow-wrap: anywhere }
+.bulk-summary { margin: 0 0 4px; color: var(--muted) }
+.bulk-plan { display: grid; gap: 10px }
+/* Phones: the bar floats at the bottom of the screen while the list scrolls. */
+@media (max-width: 760px) {
+  .bulk-bar { position: fixed; z-index: 30; left: 10px; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow-pop); animation: rise .2s var(--ease) }
+  .bulk-actions { flex-basis: 100%; order: 3; display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)) }
+  .bulk-actions .btn, .bulk-actions .menu-wrap, .bulk-actions .menu-wrap .btn { width: 100%; justify-content: center }
+  .bulk-count { flex: 1 }
+  .fleet-page:has(.bulk-bar) { padding-bottom: 150px }
+  .fleet-wrap table.pickable tr.fleet-row { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "pick name name actions" "status status endpoint endpoint" "load load load load" "size size backups backups" }
+  .fleet-wrap td.c-pick { grid-area: pick; width: auto !important; align-self: center }
+  .fleet-wrap label.pick { margin: -6px 0 -6px -6px; width: 40px; height: 40px }
+  .bulk-state { max-width: 150px }
+}
+.bulk-meter { display: grid; gap: 8px }
+.bulk-meter .progress { flex: none }
+.bulk-meter .progress-fill { transition: width .3s var(--ease) }
+.bulk-meter .progress-fill.failing { background: var(--meter-warn) }

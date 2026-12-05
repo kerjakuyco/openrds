@@ -30,6 +30,10 @@ directory:
   docker compose exec openrds openrds api-key
       Print the API key that scripts send as "Authorization: Bearer <key>".
 
+  docker compose exec openrds openrds rotate-api-key
+      Replace the API key, for example after it leaked, and print the new
+      one. The old key stops working at once.
+
   docker compose exec openrds openrds version
       Print the commit this OpenRDS was built from.
 `
@@ -76,6 +80,16 @@ func command(args []string, out, errOut io.Writer) int {
 		}
 		fmt.Fprintln(out, key)
 		return 0
+	case "rotate-api-key":
+		key, err := adminToken(dir)
+		if err == nil {
+			if key, err = rotateAPIKey(localURL(), key); err == nil {
+				fmt.Fprintf(out, "The API key is replaced; the old one no longer works. Give scripts that use it the new key:\n\n  %s\n", key)
+				return 0
+			}
+		}
+		fmt.Fprintln(errOut, err)
+		return 1
 	case "gateway":
 		return runGateway(out, errOut)
 	case "update-run": // started by the console for an update from the dashboard
@@ -186,4 +200,16 @@ func resetTwoFactor(base, key, username string) error {
 		return fmt.Errorf("%s doesn’t use two-factor sign-in", u.Username)
 	}
 	return call("DELETE", "users/"+u.ID+"/two-factor", nil)
+}
+
+// rotateAPIKey asks the running server for a new API key: it writes the key
+// file and stops the old key at once.
+func rotateAPIKey(base, key string) (string, error) {
+	var res struct {
+		Key string `json:"key"`
+	}
+	if err := cliCall(base, key)("POST", "api-key/rotate", &res); err != nil {
+		return "", err
+	}
+	return res.Key, nil
 }

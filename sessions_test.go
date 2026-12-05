@@ -283,7 +283,7 @@ func TestANewAPIKeyEndsTheOldKeysSessions(t *testing.T) {
 	}
 	// The console restarts with a new key and the same sessions file.
 	a := ws.a
-	a.token = "a-new-token"
+	a.key = &apiKey{value: "a-new-token"}
 	h := handler(ws.m, a)
 	browser.h, person.h = h, h
 	if code, _ := browser.do("GET", "/api/instances", ""); code != 401 {

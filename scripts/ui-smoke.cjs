@@ -322,6 +322,31 @@ async function run() {
     await page.locator("#search").fill("env=ci");
     await page.getByRole("link", { name: `Open ${name}` }).waitFor();
     assert.equal(await page.locator("#fleet-list tbody tr").count(), 1);
+    // Bulk actions: tick rows, then tag them or take snapshots from the bar.
+    const tick = page.getByLabel(`Select ${name}`, { exact: true });
+    const bulk = page.getByRole("region", { name: "Selected databases" });
+    await tick.check();
+    await bulk.getByText("1 selected").waitFor();
+    await bulk.getByRole("button", { name: "Tags" }).click();
+    await page.getByRole("menuitem", { name: "Add tag…" }).click();
+    let tagging = page.getByRole("dialog", { name: "Tag 1 database" });
+    await tagging.getByLabel("Key", { exact: true }).fill("team");
+    await tagging.getByLabel("Value", { exact: true }).fill("ui");
+    await tagging.getByText("Adds team=ui to 1 database.").waitFor();
+    await tagging.getByRole("button", { name: "Add tag" }).click();
+    let progress = page.getByRole("dialog", { name: "Tagging 1 database team=ui" });
+    await progress.getByText("All done.").waitFor({ timeout: 60000 });
+    await progress.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
+    assert.equal((await api("instances")).find(d => d.name === name).tags.team, "ui");
+    await bulk.waitFor({ state: "detached" }); // the selection clears once it starts
+    const snapshots = (await api(`backups?name=${name}&kind=manual&limit=100`)).total;
+    await tick.check();
+    await bulk.getByRole("button", { name: /^Snapshot/ }).click();
+    await page.getByRole("dialog", { name: "Take 1 snapshot?" }).getByRole("button", { name: "Take 1 snapshot" }).click();
+    progress = page.getByRole("dialog", { name: "Taking 1 snapshot" });
+    await progress.getByText("All done.").waitFor({ timeout: 180000 });
+    await progress.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
+    assert.equal((await api(`backups?name=${name}&kind=manual&limit=100`)).total, snapshots + 1);
 
     // Jump to: Ctrl+K finds a database by part of its name.
     await page.keyboard.press("Control+K");
@@ -491,7 +516,7 @@ async function run() {
     await page.locator(".panel-head h2").filter({ hasText: "Snapshots" }).waitFor();
     const snapshot = page.locator("tbody tr").filter({ hasText: name });
     await snapshot.first().waitFor({ timeout: 60000 });
-    await snapshot.getByRole("link", { name: /Restore the/ }).click();
+    await snapshot.first().getByRole("link", { name: /Restore the/ }).click(); // bulk actions took a second one
     await page.getByRole("heading", { name: "Restore snapshot" }).waitFor();
     assert.equal(await page.getByLabel("DB instance identifier").inputValue(), `${name}-restore`);
     assert.equal(await disk.inputValue(), quotas ? "2" : "");
@@ -510,7 +535,7 @@ async function run() {
 
     await page.locator('nav#nav [data-nav="events"]').click();
     await page.locator("#result-filter").selectOption("completed");
-    await page.locator("#activity-list tr").filter({ hasText: name }).filter({ hasText: "Create snapshot" }).waitFor();
+    await page.locator("#activity-list tr").filter({ hasText: name }).filter({ hasText: "Create snapshot" }).first().waitFor();
 
     const account = page.locator("#account button").first();
     await account.click();
@@ -549,6 +574,69 @@ async function run() {
     await other.close();
     await page.getByRole("cell", { name: /CI Viewer/ }).first().waitFor();
     assert.ok(await page.locator(".table-wrap").first().evaluate(w => w.scrollWidth <= w.clientWidth), "the users table fits beside the settings menu");
+    // One page per person: limit the viewer to databases tagged env=ci.
+    await page.getByRole("link", { name: "CI Viewer" }).click();
+    await page.getByRole("heading", { name: "CI Viewer", level: 1 }).waitFor();
+    for (const heading of ["Account", "Two-factor sign-in", "Database access", "Sessions", "API tokens", "Recent activity"]) {
+      await page.getByRole("heading", { name: heading, exact: true }).first().waitFor();
+    }
+    const access = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Database access" }) });
+    await access.getByText("All databases.").waitFor();
+    await access.getByRole("button", { name: "Change" }).click();
+    const scope = page.getByRole("dialog", { name: "Database access for CI Viewer" });
+    await scope.locator("label.card-choice").filter({ hasText: "Only some databases" }).click();
+    await scope.getByLabel("Tag key").first().fill("env");
+    await scope.getByLabel("Tag value").first().fill("ci");
+    await scope.locator(".scope-preview").filter({ hasText: name }).waitFor();
+    await scope.getByRole("button", { name: "Save" }).click();
+    await access.getByText("Only databases tagged env=ci.", { exact: false }).waitFor();
+    const activity = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Recent activity" }) });
+    await activity.getByRole("button", { name: "About the account" }).click();
+    await activity.getByText("Change user’s access").waitFor();
+    const scoped = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const limited = await scoped.newPage();
+    limited.on("pageerror", err => errors.push(`scoped viewer: ${err.message}`));
+    await limited.goto(base);
+    await limited.getByLabel("Username", { exact: true }).fill(viewer.username);
+    await limited.getByLabel("Password", { exact: true }).fill(viewer.password);
+    await limited.getByRole("button", { name: /Sign in/ }).click();
+    await limited.locator(".dash-hero h1").waitFor();
+    await limited.goto(`${base}/#/databases`);
+    await limited.locator(".scope-note").filter({ hasText: "tagged env=ci" }).waitFor();
+    await limited.getByRole("link", { name: `Open ${name}` }).waitFor();
+    const everything = await api("instances");
+    for (const listed of await limited.locator("#fleet-list tr[data-name]").evaluateAll(rows => rows.map(r => r.dataset.name))) {
+      assert.equal(everything.find(d => d.name === listed)?.tags?.env, "ci", `${listed} is outside the viewer's access`);
+    }
+    await scoped.close();
+    await settingsMenu.getByRole("link", { name: "Users", exact: true }).click();
+    await page.locator("tr").filter({ hasText: "CI Viewer" }).getByText("Some databases").waitFor();
+
+    // Personal API tokens: made on the account page, shown once, used by a script, revoked.
+    await settingsMenu.getByRole("link", { name: "Account", exact: true }).click();
+    const tokens = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "API tokens" }) });
+    await tokens.getByRole("button", { name: "New token" }).first().click();
+    const making = page.getByRole("dialog", { name: "New API token" });
+    await making.getByLabel("Name", { exact: true }).fill("CI script");
+    await making.locator("label.card-choice").filter({ hasText: "Viewer" }).click();
+    await making.getByRole("button", { name: "Create token" }).click();
+    const once = page.getByRole("dialog", { name: "Copy your new token" });
+    const personal = (await once.locator(".key-reveal pre").first().textContent()).trim();
+    assert.match(personal, /^ordt_/);
+    await once.getByRole("button", { name: "Done" }).click();
+    const byToken = await fetch(`${base}/api/session`, { headers: { Authorization: `Bearer ${personal}` } });
+    assert.equal(byToken.status, 200);
+    assert.equal((await byToken.json()).tokenName, "CI script");
+    await tokens.getByRole("button", { name: "Actions for CI script" }).click();
+    await page.getByRole("menuitem", { name: "Revoke…" }).click();
+    await page.getByRole("dialog", { name: "Revoke “CI script”?" }).getByRole("button", { name: "Revoke" }).click();
+    await tokens.getByText("CI script").waitFor({ state: "detached" });
+    assert.equal((await fetch(`${base}/api/instances`, { headers: { Authorization: `Bearer ${personal}` } })).status, 401);
+    await settingsMenu.getByRole("link", { name: "Security", exact: true }).click();
+    const keyPanel = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "API key" }) });
+    await keyPanel.getByText(token.slice(-4)).first().waitFor();
+    await keyPanel.getByRole("button", { name: "Rotate key" }).click();
+    await page.getByRole("dialog", { name: "Rotate the API key?" }).getByRole("button", { name: "Cancel" }).click(); // this run keeps using the key
 
     // Two-factor sign-in: set up from the account page, then a code after the password.
     await settingsMenu.getByRole("link", { name: "Account", exact: true }).click();
@@ -616,7 +704,7 @@ async function run() {
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await page.getByRole("heading", { name: "Open your workspace" }).waitFor();
     assert.deepEqual(errors, []);
-    console.log("Browser: first-run setup, create with parameters and tags, overview, maintenance window and engine patches, restore drill, backup encryption and its recovery key, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, settings menu, backups tabs, servers, notifications, security settings, audit log, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, invite and viewer role, two-factor sign-in and its requirement, mobile layout and sign out passed.");
+    console.log("Browser: first-run setup, create with parameters and tags, overview, maintenance window and engine patches, restore drill, backup encryption and its recovery key, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, settings menu, backups tabs, servers, notifications, security settings, audit log, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, bulk tags and snapshots, invite and viewer role, a person's page and scoped access, personal API tokens, two-factor sign-in and its requirement, mobile layout and sign out passed.");
   } finally {
     await browser.close();
     if ((await api("storage")).bucket === gateway.bucket) await api("storage", "DELETE");

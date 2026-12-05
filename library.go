@@ -149,6 +149,18 @@ func (b backup) label() string {
 	return "Manual"
 }
 
+// The databases with backups of a kind ("" for any) that allow lets through.
+func (s *library) reachable(kind string, allow func(*backup) bool) []string {
+	var out []string
+	for _, name := range s.names[kind] {
+		list := s.byName[name]
+		if slices.ContainsFunc(list, func(b backup) bool { return (kind == "" || b.kindGroup() == kind) && allow(&b) }) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // The backups of the database now using the name, newest first: not those
 // of an earlier database deleted under the same name.
 func (s *library) current(r record) []backup {
@@ -210,9 +222,10 @@ func readSince(q url.Values) (time.Time, error) {
 // ---------- backups
 
 type backupQuery struct {
-	name, kind string    // kind: "manual" or "automated"
-	since      time.Time // created at or after
-	sort       string    // created, name, kind, size or expires
+	allow      func(*backup) bool // the backups the request may see; nil for all
+	name, kind string             // kind: "manual" or "automated"
+	since      time.Time          // created at or after
+	sort       string             // created, name, kind, size or expires
 	asc        bool
 	page
 }
@@ -288,6 +301,9 @@ func boolInt(v bool) int {
 
 func (s *library) query(q backupQuery) backupPage {
 	p := backupPage{Items: []backup{}, Offset: q.offset, Limit: q.limit, Names: s.names[q.kind]}
+	if q.allow != nil {
+		p.Names = s.reachable(q.kind, q.allow)
+	}
 	if p.Names == nil {
 		p.Names = []string{}
 	}
@@ -300,7 +316,7 @@ func (s *library) query(q backupQuery) backupPage {
 	var manual, automated kindTotal
 	for i := range source {
 		b := &source[i]
-		if !q.since.IsZero() && b.Created.Before(q.since) {
+		if !q.since.IsZero() && b.Created.Before(q.since) || q.allow != nil && !q.allow(b) {
 			continue
 		}
 		group, t := "manual", &manual
@@ -345,6 +361,7 @@ func (s *library) query(q backupQuery) backupPage {
 // ---------- events
 
 type eventQuery struct {
+	allow              func(*event) bool // the events the request may see; nil for all
 	name, result, text string
 	since              time.Time // at or after
 	page
@@ -387,6 +404,10 @@ func queryEvents(all []event, q eventQuery) eventPage {
 	p := eventPage{Items: []event{}, Count: len(all), Offset: q.offset, Limit: q.limit, Names: []string{}}
 	seen := map[string]bool{}
 	for _, e := range all { // newest first
+		if q.allow != nil && !q.allow(&e) {
+			p.Count--
+			continue
+		}
 		if !seen[e.Name] {
 			seen[e.Name] = true
 			p.Names = append(p.Names, e.Name)

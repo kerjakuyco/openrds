@@ -56,8 +56,10 @@ async function verify() {
   });
 }
 
-export function auditView() {
+// params: a filter to open with, from a link such as a person's page.
+export function auditView(params = new URLSearchParams()) {
   const title = "Audit log", meta = { title, nav: "audit", crumbs: [[title]] };
+  if (params.has("actor") || params.has("q")) Object.assign(ui, { actor: params.get("actor") || "", q: params.get("q") || "", result: "", days: "", offset: 0 });
   const subtitle = h("p", { class: "muted" }, "Who did what, and from where.");
   if (!can("admin")) {
     return { ...meta, el: h("div", { class: "stack-gap" }, h("div", { class: "page-head" }, h("div", null, h("h1", null, title), subtitle)),
@@ -126,7 +128,7 @@ export function auditView() {
       { key: "at", label: "Time", value: e => h("div", { class: "stack" }, h("span", null, when(e.at)), h("small", null, ago(e.at))) },
       { key: "actor", label: "Person", value: e => h("div", { class: "stack" },
         e.actor ? h("span", null, e.actor) : h("span", { class: "muted" }, "Not signed in"),
-        h("small", null, [e.via, ROLES[e.role]?.label].filter(Boolean).join(" · "))) },
+        h("small", null, [e.token ? `${e.via} “${e.token}”` : e.via, ROLES[e.role]?.label].filter(Boolean).join(" · "))) },
       { key: "action", label: "Action", cls: "shrink", value: e => h("div", { class: "stack" }, h("strong", null, e.action), e.target ? h("small", null, e.target) : null) },
       { key: "result", label: "Outcome", value: e => outcome(e.result) },
       { key: "from", label: "From", value: e => h("div", { class: "stack" }, h("span", null, e.ip || "—"),

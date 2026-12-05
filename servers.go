@@ -1000,8 +1000,13 @@ func (c *stdioConn) SetWriteDeadline(time.Time) error { return nil }
 
 func serverRoutes(add func(string, int, endpoint), m *manager) {
 	add("GET /api/servers", roleViewer, func(w http.ResponseWriter, r *http.Request) error {
+		x, err := m.reachOf(r.Context())
+		if err != nil {
+			return err
+		}
 		views, err := m.serverViews(r.Context())
 		if err == nil {
+			x.servers(views)
 			if i, _ := identityFrom(r.Context()); i.level() < roleAdmin {
 				for i := range views {
 					views[i].Address = "" // who can log in where is for admins

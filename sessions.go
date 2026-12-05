@@ -235,6 +235,26 @@ func (s *sessionStore) endAccount(userID, keep string, epoch int) (int, error) {
 	return ended, s.saveLocked()
 }
 
+// End the browser sessions signed in with an API key other than current,
+// except keep, which moves to the current key. It returns how many ended.
+func (s *sessionStore) endKeySessions(current, keep string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ended := 0
+	for id, ss := range s.byID {
+		if !ss.Key || ss.KeyID == current {
+			continue
+		}
+		if id == keep {
+			ss.KeyID = current
+			continue
+		}
+		delete(s.byID, id)
+		ended++
+	}
+	return ended, s.saveLocked()
+}
+
 // An account's sessions that still last, most recently used first.
 func (s *sessionStore) forAccount(userID string, rules securitySettings) []consoleSession {
 	s.mu.Lock()

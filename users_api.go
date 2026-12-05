@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/subtle"
 	"fmt"
 	"net/http"
 	"strings"
@@ -28,6 +27,9 @@ func describeChange(before, after user) string {
 	}
 	if before.Name != after.Name {
 		parts = append(parts, "Display name: "+after.Name)
+	}
+	if before.Scope != nil && after.Scope == nil {
+		parts = append(parts, "Access: all databases")
 	}
 	return strings.Join(parts, " · ")
 }
@@ -77,7 +79,7 @@ func (f signInFlow) record(r *http.Request, who *identity, action, target, resul
 
 // A new sign-in in this browser ends the session it had.
 func (f signInFlow) signIn(w http.ResponseWriter, r *http.Request, u *user) error {
-	if old, ok := f.a.identify(r); ok && old.Session != "" {
+	if old, err := f.a.identify(r); err == nil && old.Session != "" {
 		f.a.sessions.end(old.Session)
 	}
 	return f.a.startSession(w, r, u)
@@ -140,6 +142,9 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 		if r.Header.Get("Authorization") != "" {
 			if !a.bearer(r) {
 				m.audit.addLimited("key\x00"+info.IP, auditFrom(r.Context(), "Sign in with the API key", "", "denied", "The key was not accepted."))
+				if value, _ := bearerOf(r); strings.HasPrefix(value, tokenPrefix) {
+					return fail(401, "API tokens are for scripts. Sign in to the console with your account.")
+				}
 				return fail(401, "The admin token was not accepted.")
 			}
 			key := tokenIdentity
@@ -147,6 +152,7 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 			if err := signIn(w, r, nil); err != nil {
 				return err
 			}
+			a.tokens.keyUsed(info.IP, "browser")
 			w.WriteHeader(http.StatusNoContent)
 			return nil
 		}
@@ -256,7 +262,7 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 		}
 		info := requestInfoFrom(r.Context())
 		if id.Token {
-			if subtle.ConstantTimeCompare([]byte(body.Password), []byte(a.token)) != 1 {
+			if !a.key.matches(body.Password) {
 				return fail(403, "The API key is not correct.")
 			}
 		} else if outcome, err := a.accounts.verify(id.ID, body.Password, info.IP); err != nil {
@@ -295,6 +301,14 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 			m.securityAlert("", "New administrator invited: "+u.Username, "Invited by "+actorFrom(r.Context())+".")
 		}
 		sendJSON(w, 201, map[string]any{"user": u.view(), "secret": secret})
+		return nil
+	})
+	add("GET /api/users/{id}", roleAdmin, func(w http.ResponseWriter, r *http.Request) error {
+		u, ok := a.accounts.find(r.PathValue("id"))
+		if !ok {
+			return fail(404, "Account not found.")
+		}
+		sendJSON(w, 200, u.view())
 		return nil
 	})
 	add("PATCH /api/users/{id}", roleAdmin, func(w http.ResponseWriter, r *http.Request) error {
@@ -340,6 +354,7 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 			return err
 		}
 		a.sessions.endAccount(u.ID, "", -1)
+		a.tokens.removeAccount(u.ID)
 		m.noteUser(r.Context(), u.Username, "Delete user", "")
 		noteAudit(r.Context(), u.Username, "")
 		w.WriteHeader(http.StatusNoContent)
@@ -477,4 +492,6 @@ func accountRoutes(mux *http.ServeMux, add func(string, int, endpoint), m *manag
 		return nil
 	})
 	twoFactorRoutes(mux, add, m, a, flow)
+	tokenRoutes(add, m, a)
+	scopeRoutes(add, m, a)
 }

@@ -3,6 +3,7 @@
 import { h, icon, engineLogo, btn, api, alertBox, setAlert, mib, nextId, windowLabel, scheduleLabel, maintenanceLabel, plural, bytes, keyValues, isLive, modal, toast, help } from "./lib.mjs";
 import { state, loadEngines, engine, instance, track, sync, go } from "./store.mjs";
 import { servers, multiServer, roomOf } from "./servers.mjs";
+import { scoped, scopeText, reaches } from "./scope.mjs";
 
 const SIZES = [
   { value: "micro", title: "Micro", cpus: 0.5, memoryMiB: 512 },
@@ -251,9 +252,15 @@ export function tagEditor(initial = {}) {
 
 function databaseForm({ mode, eng, initial, source }) {
   const v = { ...initial };
+  // Someone limited to some databases creates inside them: the form adds a
+  // tag of theirs, or offers only their servers.
+  const scope = state.me?.role !== "admin" && scoped(state.me?.scope) ? state.me.scope : null;
+  if (scope && mode !== "modify" && scope.tags?.length && !scope.tags.some(t => v.tags?.[t.key] === t.value)) {
+    v.tags = { ...v.tags, [scope.tags[0].key]: scope.tags[0].value };
+  }
   // Where it runs: chosen when creating or restoring, the reachable server
   // with the most room first; capacity, disk limits and ports follow it.
-  const placeable = servers().filter(s => s.reachable || s.local);
+  const placeable = servers().filter(s => (s.reachable || s.local) && (!scope || mode === "modify" || scope.tags?.length || !scope.servers?.length || scope.servers.includes(s.id)));
   if (mode !== "modify" && !placeable.some(s => s.id === v.server)) v.server = (placeable.find(s => s.suggested) || placeable[0])?.id || "local";
   const serverInfo = () => placeable.find(s => s.id === (v.server || "local")) || servers().find(s => s.id === (v.server || "local"));
   const hostOf = () => { const s = serverInfo(); return s?.info ? { cpus: s.info.cpus, memoryBytes: s.info.memoryBytes, volumeQuota: s.volumeQuota } : state.host; };
@@ -450,6 +457,10 @@ function databaseForm({ mode, eng, initial, source }) {
     if (mode !== "modify") {
       if (!namePattern.test(spec.name || "")) flag(fields.name, "Use 1–40 lowercase letters, digits or hyphens. Start with a letter.");
       else if (others.some(d => d.name === spec.name)) flag(fields.name, "This name is taken.");
+      else if (scope && !reaches(scope, { name: spec.name, tags: spec.tags, server: spec.server || "local" })) flag(fields.name, `Outside your access. Use a database ${scopeText(scope)}.`);
+    } else if (scope && !reaches(scope, { name: spec.name, tags: spec.tags, server: initial.server || "local" })) {
+      setAlert(note, `These tags would take ${spec.name} outside your access. Keep it ${scopeText(scope)}.`);
+      errors.push([null, "scope"]);
     }
     if (!Number.isInteger(spec.port) || spec.port < 1024 || spec.port > 65535) flag(fields.port, "Choose a port from 1024 to 65535.");
     else if (others.some(d => sameServer(d) && d.port === spec.port)) flag(fields.port, `Port ${spec.port} is used by ${others.find(d => sameServer(d) && d.port === spec.port).name}.`);
@@ -496,7 +507,8 @@ function databaseForm({ mode, eng, initial, source }) {
   changes.add(renderSummary);
   renderSummary();
 
-  const form = h("form", { class: "form-layout", novalidate: true }, h("div", { class: "form-main" }, note, ...sections), aside);
+  const reach = scope && mode !== "modify" ? alertBox(`You work with databases ${scopeText(scope)}. ${scope.tags?.length ? `The form added the tag ${scope.tags[0].key}=${scope.tags[0].value}.` : "New ones must fit."}`, "info") : null;
+  const form = h("form", { class: "form-layout", novalidate: true }, h("div", { class: "form-main" }, note, reach, ...sections), aside);
   return { form, read, validate, note, submit, onChange: (fn) => changes.add(fn), get engine() { return eng; }, refresh: renderSummary };
 }
 
@@ -550,7 +562,7 @@ export async function restoreView(id) {
   const eng = engine(b.engine);
   let name = `${b.name.slice(0, 32)}-restore`;
   for (let i = 2; state.instances?.some(d => d.name === name); i++) name = `${b.name.slice(0, 30)}-restore${i}`;
-  const f = databaseForm({ mode: "restore", eng, source: b, initial: { name, engine: b.engine, version: b.version, size: sizeName(b.cpus || 0, b.memoryMiB || 0), cpus: b.cpus || 0, memoryMiB: b.memoryMiB || 0, diskGiB: b.diskGiB || 0, port: suggestPort(b.engine), retention: 7, window: formatWindow(freeWindow(), 30), maintenance: DEFAULT_MAINTENANCE, autoPatch: true, restoreDrills: true, protection: false, tags: {}, parameters: b.parameters || {} } });
+  const f = databaseForm({ mode: "restore", eng, source: b, initial: { name, engine: b.engine, version: b.version, size: sizeName(b.cpus || 0, b.memoryMiB || 0), cpus: b.cpus || 0, memoryMiB: b.memoryMiB || 0, diskGiB: b.diskGiB || 0, port: suggestPort(b.engine), retention: 7, window: formatWindow(freeWindow(), 30), maintenance: DEFAULT_MAINTENANCE, autoPatch: true, restoreDrills: true, protection: false, tags: b.tags || {}, parameters: b.parameters || {} } });
   f.form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const spec = f.read();
@@ -569,7 +581,7 @@ export async function modifyView(name) {
   const d = instance(name);
   if (!d) return { el: h("div", null, heading("Database not found", "It may have been deleted."), h("a", { class: "btn", href: "#/databases" }, "Back to databases")), title: "Modify", nav: "databases", crumbs: [["Databases", "#/databases"], ["Modify"]] };
   const eng = engine(d.engine);
-  const f = databaseForm({ mode: "modify", eng, initial: { name: d.name, engine: d.engine, version: d.version, size: sizeName(d.cpus, d.memoryMiB), cpus: d.cpus, memoryMiB: d.memoryMiB, diskGiB: d.diskGiB, port: d.port, retention: d.backupRetentionDays, window: d.backupWindow, interval: d.backupIntervalHours, maintenance: d.maintenanceWindow, autoPatch: d.autoPatch, restoreDrills: d.restoreDrills, protection: d.deletionProtection, tls: d.requireTLS, tags: d.tags || {}, parameters: d.parameters || {} } });
+  const f = databaseForm({ mode: "modify", eng, initial: { name: d.name, engine: d.engine, version: d.version, size: sizeName(d.cpus, d.memoryMiB), cpus: d.cpus, memoryMiB: d.memoryMiB, diskGiB: d.diskGiB, port: d.port, retention: d.backupRetentionDays, window: d.backupWindow, interval: d.backupIntervalHours, maintenance: d.maintenanceWindow, autoPatch: d.autoPatch, restoreDrills: d.restoreDrills, protection: d.deletionProtection, tls: d.requireTLS, tags: d.tags || {}, parameters: d.parameters || {}, server: d.server || "local" } });
   f.form.addEventListener("submit", (e) => {
     e.preventDefault();
     const spec = f.read();

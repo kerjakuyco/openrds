@@ -79,7 +79,7 @@ func perfFixture(tb testing.TB, dbs, backups int) (*manager, http.Handler, strin
 	if err != nil {
 		tb.Fatal(err)
 	}
-	return m, handler(m, auth{token: token, accounts: people, sessions: openSessions(filepath.Join(m.dir, "sessions.json"))}), token
+	return m, handler(m, auth{key: &apiKey{value: token}, accounts: people, sessions: openSessions(filepath.Join(m.dir, "sessions.json"))}), token
 }
 
 // Fixtures skip writeJSON's fsync: thousands of synced files stall the

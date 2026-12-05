@@ -9,6 +9,7 @@ import { backupsView } from "./backups.mjs";
 import { storageView } from "./storage.mjs";
 import { eventsView } from "./events.mjs";
 import { usersView } from "./users.mjs";
+import { userDetailView } from "./user.mjs";
 import { notificationsView } from "./notifications.mjs";
 import { alarmsView } from "./alarms.mjs";
 import { accountView, passwordField } from "./account.mjs";
@@ -56,8 +57,9 @@ const ROUTES = [
   [/^\/settings\/alarms$/, () => inSettings("alarms", alarmsView())],
   [/^\/settings\/notifications$/, () => inSettings("notifications", notificationsView())],
   [/^\/settings\/users$/, () => inSettings("users", usersView())],
+  [/^\/settings\/users\/([a-f0-9]{8,64})$/, async m => inSettings("users", await userDetailView(m[1]))],
   [/^\/settings\/security$/, () => inSettings("security", securityView())],
-  [/^\/settings\/audit$/, () => inSettings("audit", auditView())],
+  [/^\/settings\/audit(?:\?(.*))?$/, m => inSettings("audit", auditView(new URLSearchParams(m[1] || "")))],
   [/^\/settings\/updates$/, () => inSettings("updates", updatesView())],
   [/^\/settings\/account$/, () => inSettings("account", accountView({ onIdentity }))],
 ];

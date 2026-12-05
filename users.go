@@ -65,26 +65,30 @@ type user struct {
 	LastLogin *time.Time `json:"lastLoginAt,omitempty"`
 	Invite    *invite    `json:"invite,omitempty"`
 	TwoFactor *twoFactor `json:"twoFactor,omitempty"` // an authenticator app, asked for after the password
+	// The databases an operator or viewer may reach; nil for all. Never set
+	// for administrators.
+	Scope *accessScope `json:"scope,omitempty"`
 }
 
 func (u user) active() bool { return !u.Disabled && u.Password != "" }
 
 // The API view of an account: never the password hash or the invite secret.
 type userView struct {
-	ID            string     `json:"id"`
-	Username      string     `json:"username"`
-	Name          string     `json:"name"`
-	Role          string     `json:"role"`
-	Status        string     `json:"status"` // active, invited or disabled
-	Created       time.Time  `json:"createdAt"`
-	LastLogin     *time.Time `json:"lastLoginAt,omitempty"`
-	InviteExpires *time.Time `json:"inviteExpiresAt,omitempty"`
-	TwoFactor     bool       `json:"twoFactor"`
+	ID            string       `json:"id"`
+	Username      string       `json:"username"`
+	Name          string       `json:"name"`
+	Role          string       `json:"role"`
+	Status        string       `json:"status"` // active, invited or disabled
+	Created       time.Time    `json:"createdAt"`
+	LastLogin     *time.Time   `json:"lastLoginAt,omitempty"`
+	InviteExpires *time.Time   `json:"inviteExpiresAt,omitempty"`
+	TwoFactor     bool         `json:"twoFactor"`
+	Scope         *accessScope `json:"scope,omitempty"`
 }
 
 func (u user) view() userView {
 	v := userView{ID: u.ID, Username: u.Username, Name: u.Name, Role: u.Role, Status: "active", Created: u.Created, LastLogin: u.LastLogin,
-		TwoFactor: u.TwoFactor != nil}
+		TwoFactor: u.TwoFactor != nil, Scope: u.Scope}
 	switch {
 	case u.Disabled:
 		v.Status = "disabled"
@@ -112,12 +116,21 @@ type identity struct {
 	// isn't: then the session can only set it up.
 	TwoFactor  bool `json:"twoFactor"`
 	MustEnroll bool `json:"mustEnroll,omitempty"`
+	// A personal API token acting for the account.
+	TokenID   string `json:"tokenId,omitempty"`
+	TokenName string `json:"tokenName,omitempty"`
+	// The databases the account may reach; nil for all.
+	Scope *accessScope `json:"scope,omitempty"`
 }
 
 var tokenIdentity = identity{Username: "api-key", Name: "API key", Role: "admin", Token: true}
 
 func identityOf(u user) identity {
-	return identity{ID: u.ID, Username: u.Username, Name: u.Name, Role: u.Role, TwoFactor: u.TwoFactor != nil}
+	id := identity{ID: u.ID, Username: u.Username, Name: u.Name, Role: u.Role, TwoFactor: u.TwoFactor != nil}
+	if u.Role != "admin" {
+		id.Scope = u.Scope
+	}
+	return id
 }
 
 func (i identity) level() int { return roleLevels[i.Role] }
@@ -584,6 +597,30 @@ func (a *accounts) update(actor identity, id string, c accountChange) (before, a
 	if next.Disabled && !before.Disabled {
 		next.Epoch++ // end the account's sessions now
 	}
+	if next.Role == "admin" {
+		next.Scope = nil // administrators reach everything
+	}
+	err = a.change(func(list []user) ([]user, error) {
+		list[i] = next
+		return list, nil
+	})
+	return before, next, err
+}
+
+// setScope limits an operator or viewer to some databases; nil lifts it.
+func (a *accounts) setScope(id string, s *accessScope) (before, after user, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	i := a.index(id)
+	if i < 0 {
+		return before, after, fail(404, "Account not found.")
+	}
+	before = a.list[i]
+	if before.Role == "admin" && s != nil {
+		return before, after, fail(409, "Administrators reach every database. Make the account an operator or viewer first.")
+	}
+	next := before
+	next.Scope = s
 	err = a.change(func(list []user) ([]user, error) {
 		list[i] = next
 		return list, nil

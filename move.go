@@ -404,6 +404,15 @@ func moveRoutes(add func(string, int, endpoint), m *manager) {
 		if err := decode(w, r, &req); err != nil {
 			return err
 		}
+		if scopeFrom(r.Context()) != nil {
+			db, err := m.record(r.PathValue("name"))
+			if err != nil {
+				return err
+			}
+			if err := m.allowNew(r.Context(), db.Name, db.Tags, req.Server); err != nil {
+				return err
+			}
+		}
 		if err := m.move(r.Context(), r.PathValue("name"), req); err != nil {
 			return err
 		}

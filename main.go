@@ -58,7 +58,9 @@ func main() {
 	m.prepareDisks(prepare)
 	cancelPrepare()
 	sessions := openSessions(filepath.Join(dir, "sessions.json"))
-	srv := &http.Server{Addr: env("OPENRDS_LISTEN", "127.0.0.1:8080"), Handler: handler(m, auth{token: token, accounts: people, sessions: sessions}),
+	tokens := openTokens(filepath.Join(dir, "tokens.json"))
+	key := &apiKey{path: filepath.Join(dir, "admin-token"), value: token}
+	srv := &http.Server{Addr: env("OPENRDS_LISTEN", "127.0.0.1:8080"), Handler: handler(m, auth{key: key, tokens: tokens, accounts: people, sessions: sessions}),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: time.Minute}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -68,6 +70,7 @@ func main() {
 	go m.sampleMetrics(ctx)
 	go m.syncAllImages(ctx) // an updated console brings new helper images
 	go sessions.flushEvery(ctx, m.security)
+	go tokens.flushEvery(ctx, func(t apiToken) { m.tokenExpiring(people, t) })
 	go m.watchUpdates(ctx)
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
@@ -86,4 +89,5 @@ func main() {
 		log.Printf("saving metric history: %v", err)
 	}
 	sessions.flush()
+	tokens.flush()
 }

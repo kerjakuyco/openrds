@@ -20,7 +20,8 @@ func testAuth(t *testing.T, m *manager, token string) auth {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return auth{token: token, accounts: people, sessions: openSessions(filepath.Join(m.dir, "sessions.json"))}
+	return auth{key: &apiKey{path: filepath.Join(m.dir, "admin-token"), value: token}, tokens: openTokens(filepath.Join(m.dir, "tokens.json")),
+		accounts: people, sessions: openSessions(filepath.Join(m.dir, "sessions.json"))}
 }
 
 // One browser: it keeps whatever session cookie the server sets.
@@ -82,6 +83,7 @@ func newWorkspace(t *testing.T) *workspace {
 	ws := &workspace{m: m, a: a, h: handler(m, a), clock: time.Now()}
 	a.accounts.now = func() time.Time { return ws.clock }
 	a.sessions.now = func() time.Time { return ws.clock }
+	a.tokens.now = func() time.Time { return ws.clock }
 	m.audit.now = func() time.Time { return ws.clock }
 	return ws
 }

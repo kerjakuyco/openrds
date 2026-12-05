@@ -1077,6 +1077,103 @@ def exercise_two_factor():
             api(f"users/{user_id}", "DELETE")
 
 
+def bearer(path, key, method="GET", body=None):
+    """A script's call with an API key or token: (status, reply)."""
+    req = urllib.request.Request(f"http://{address}/api/{path}", method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response:
+            payload = response.read()
+            return response.status, json.loads(payload) if payload else None
+    except urllib.error.HTTPError as err:
+        payload = err.read()
+        return err.code, json.loads(payload) if payload else None
+
+
+def exercise_tokens():
+    """Personal API tokens act as their owner with a role up to theirs, and
+    the shared API key can be replaced."""
+    global token
+    suffix = secrets.token_hex(3)
+    name = f"smoke-tokens-{suffix}"
+    invite = api("users", "POST", {"username": name, "name": "Smoke tokens", "role": "operator"})
+    try:
+        person = browser()
+        assert person(f"invites/{invite['secret']}", "POST", {"password": f"tokens-{suffix}-password"})[0] == 200
+        code, made = person("account/tokens", "POST", {"name": "Smoke script", "role": "viewer", "days": 7})
+        assert code == 201 and made["secret"].startswith("ordt_") and made["token"]["role"] == "viewer", (code, made)
+        secret = made["secret"]
+        code, me = bearer("session", secret)
+        assert code == 200 and me["username"] == name and me["role"] == "viewer" and me["tokenName"] == "Smoke script", me
+        assert bearer("instances", secret)[0] == 200
+        assert bearer("instances", secret, "POST", {"name": f"denied-{suffix}", "engine": "valkey", "port": free_port()})[0] == 403
+        code, reply = bearer("account/sessions", secret)
+        assert code == 403 and reply["code"] == "token", reply
+        listed = person("account/tokens")[1]["tokens"]
+        assert listed[0]["lastUsedAt"] and listed[0]["state"] == "active", listed
+        assert api(f"users/{invite['user']['id']}/tokens")[0]["name"] == "Smoke script"
+        assert person(f"account/tokens/{made['token']['id']}", "DELETE")[0] == 204
+        assert bearer("instances", secret)[0] == 401
+        audit = {e["action"] for e in api(f"audit?q={name}&limit=100")["items"]}
+        assert {"Create API token", "Revoke API token"} <= audit, audit
+
+        # Replacing the shared key: the old one stops at once, here and on the command line.
+        old = token
+        code, info = bearer("api-key", old)
+        assert code == 200 and info["ending"] == old[-4:], info
+        token = api("api-key/rotate", "POST")["key"]
+        assert bearer("instances", old)[0] == 401 and bearer("instances", token)[0] == 200
+        assert cli("docker", "compose", "exec", "-T", "openrds", "openrds", "api-key") == token
+        out = cli("docker", "compose", "exec", "-T", "openrds", "openrds", "rotate-api-key")
+        token = out.split()[-1]
+        assert cli("docker", "compose", "exec", "-T", "openrds", "openrds", "api-key") == token
+        assert sum(e["action"] == "Rotate API key" for e in api("audit?q=Rotate&limit=50")["items"]) >= 2
+        print("API tokens: owner's identity, capped role, refusals, revocation and API key rotation passed", flush=True)
+    finally:
+        api(f"users/{invite['user']['id']}", "DELETE")
+
+
+def exercise_scope():
+    """An operator limited to one tag sees and changes only those databases;
+    the rest answers as if it didn't exist."""
+    suffix = secrets.token_hex(3)
+    inside, outside = f"scope-in-{suffix}", f"scope-out-{suffix}"
+    tag = {"key": "env", "value": f"smoke-{suffix}"}
+    databases, people = [], []
+    try:
+        for name, env in ((inside, tag["value"]), (outside, "elsewhere")):
+            api("instances", "POST", {"name": name, "engine": "valkey", "port": free_port(), "memoryMiB": 128, "tags": {"env": env}})
+            databases.append(name)
+        invite = api("users", "POST", {"username": f"smoke-scope-{suffix}", "name": "Smoke scope", "role": "operator"})
+        people.append(invite["user"]["id"])
+        person = browser()
+        assert person(f"invites/{invite['secret']}", "POST", {"password": f"scope-{suffix}-password"})[0] == 200
+        assert api(f"users/{invite['user']['id']}/scope", "PUT", {"tags": [tag]})["scope"] == {"tags": [tag]}
+
+        names = {d["name"] for d in person("instances")[1]}
+        assert inside in names and outside not in names, names
+        assert person(f"instances/{outside}/stop", "POST")[0] == 404
+        assert person(f"instances/{inside}/backups", "POST")[0] == 201
+        api(f"instances/{outside}/backups", "POST")
+        assert len(person(f"backups?name={inside}&limit=10")[1]["items"]) == 1
+        assert person(f"backups?name={outside}&limit=10")[1]["items"] == [] and len(api(f"backups?name={outside}&limit=10")["items"]) == 1
+        assert person("instances", "POST", {"name": f"scope-new-{suffix}", "engine": "valkey", "port": free_port(), "tags": {"env": "elsewhere"}})[0] == 403
+        assert person(f"instances/{inside}/modify", "POST", {"tags": {"env": "elsewhere"}})[0] == 403
+        assert all(e["name"] != outside for e in person("activity?limit=200")[1]["items"])
+        api(f"users/{invite['user']['id']}/scope", "PUT", {})
+        assert outside in {d["name"] for d in person("instances")[1]}
+        print("scoped access: hidden databases, backups and events; changes kept inside the scope passed", flush=True)
+    finally:
+        for user_id in people:
+            api(f"users/{user_id}", "DELETE")
+        for name in databases:
+            api(f"instances/{name}", "DELETE")
+        for name in (inside, outside):
+            for b in api(f"backups?name={name}&limit=50")["items"]:
+                api(f"backups/{b['id']}", "DELETE")
+
+
 def exercise_updates():
     # The console knows the commit it was built from and looks for newer ones;
     # a smoke test never starts an update.
@@ -1094,6 +1191,8 @@ def exercise_updates():
 if __name__ == "__main__":
     exercise_accounts()
     exercise_two_factor()
+    exercise_tokens()
+    exercise_scope()
     exercise_updates()
     exercise_patches()
     host = api("host")

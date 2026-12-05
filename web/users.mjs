@@ -1,6 +1,7 @@
 // Accounts and roles, for administrators.
 import { h, icon, api, modal, menu, empty, dataTable, when, ago, avatar, ROLES, codeBlock, alertBox, nextId, toast, help } from "./lib.mjs";
 import { state, subscribe, sync, can } from "./store.mjs";
+import { scoped, scopeText } from "./scope.mjs";
 
 function roleCards(selected) {
   const name = nextId("role");
@@ -50,7 +51,7 @@ function invite() {
 }
 
 // The role, changed right in the list. Your own role is shown, not edited.
-function roleCell(u) {
+export function roleCell(u, done = sync) {
   if (state.me?.id === u.id) return h("span", { class: `chip ${u.role === "admin" ? "info" : "neutral"}` }, ROLES[u.role]?.label || u.role);
   const select = h("select", { class: "role-select", "aria-label": `Role for ${u.name}` },
     Object.entries(ROLES).map(([key, r]) => h("option", { value: key, selected: key === u.role }, r.label)));
@@ -60,14 +61,14 @@ function roleCell(u) {
     try {
       await api(`users/${u.id}`, { method: "PATCH", body: { role } });
       toast(`${u.name} is now ${role === "admin" ? "an" : "a"} ${ROLES[role].label}.`, "success");
-      await sync();
+      await done();
     } catch (err) { select.value = u.role; toast(err.message, "error"); }
     finally { select.disabled = false; }
   });
   return select;
 }
 
-function statusCell(u) {
+export function statusCell(u) {
   if (u.status === "invited") {
     return h("div", { class: "stack" }, h("span", { class: "status info" }, icon("pending"), "Invite pending"),
       u.inviteExpiresAt ? h("small", null, `Expires ${ago(u.inviteExpiresAt)}`) : null);
@@ -78,48 +79,58 @@ function statusCell(u) {
     u.twoFactor ? h("small", { class: "tf-line on" }, icon("shield"), "Two-factor on") : h("small", { class: "tf-line" }, "Password only"));
 }
 
-function resetLink(u) {
+export function resetLink(u, done = sync) {
   const invited = u.status === "invited";
   modal({
     title: invited ? `Send ${u.name} a new invite?` : `Reset ${u.name}’s password?`, kicker: "Users", confirm: invited ? "Create new link" : "Reset and create link",
     body: h("p", { class: "muted" }, invited ? "The old link stops working." : `${u.name} is signed out until they set a new password.`),
     run: async () => {
       const res = await api(`users/${u.id}/reset`, { method: "POST" });
-      await sync();
+      await done();
       linkDialog(res.user, res.secret, !invited);
     },
   });
 }
 
+export function resetTwoFactor(u, done = sync) {
+  modal({
+    title: `Reset two-factor sign-in for ${u.name}?`, kicker: "Users", confirm: "Reset",
+    body: h("p", { class: "muted" }, `For when ${u.name} lost their phone and recovery codes. They sign in with their password, then set it up again.`),
+    run: async () => { await api(`users/${u.id}/two-factor`, { method: "DELETE" }); toast(`Two-factor sign-in is off for ${u.name}.`, "success"); await done(); },
+  });
+}
+
+// What an administrator can do to someone else's account. done runs after
+// a change; deleted, after the account is gone.
+export function accountActions(u, { done = sync, deleted = sync } = {}) {
+  const disabled = u.status === "disabled";
+  return [
+    u.status !== "invited" ? { label: "Reset password", icon: "key", run: () => resetLink(u, done) } : null,
+    u.twoFactor ? { label: "Reset two-factor sign-in", icon: "shield", run: () => resetTwoFactor(u, done) } : null,
+    u.status === "active" ? { label: "Sign out everywhere", icon: "exit", run: () => modal({
+      title: `Sign ${u.name} out everywhere?`, kicker: "Users", confirm: "Sign out",
+      body: h("p", { class: "muted" }, "They must sign in again everywhere. Their password and API tokens stay."),
+      run: async () => { await api(`users/${u.id}/signout`, { method: "POST" }); toast(`${u.name} was signed out everywhere.`, "success"); await done(); },
+    }) } : null,
+    { label: disabled ? "Enable" : "Disable", icon: disabled ? "play" : "stop", run: () => modal({
+      title: disabled ? `Enable ${u.name}?` : `Disable ${u.name}?`, kicker: "Users", confirm: disabled ? "Enable" : "Disable",
+      body: h("p", { class: "muted" }, disabled ? "They can sign in again, and their API tokens work again." : "They’re signed out and their API tokens stop until you enable the account."),
+      run: async () => { await api(`users/${u.id}`, { method: "PATCH", body: { disabled: !disabled } }); await done(); },
+    }) },
+    "-",
+    { label: "Delete user", icon: "trash", danger: true, run: () => modal({
+      title: `Delete ${u.name}?`, kicker: "Users", confirm: "Delete user", tone: "danger", typed: u.username,
+      body: h("p", { class: "muted" }, "The account, its sessions and its API tokens are removed. Events and the audit log keep what it did."),
+      run: async () => { await api(`users/${u.id}`, { method: "DELETE" }); toast(`${u.name} was deleted.`, "success"); await deleted(); },
+    }) },
+  ].filter(Boolean);
+}
+
 function rowActions(u) {
   if (state.me?.id === u.id) return h("a", { class: "btn small ghost", href: "#/settings/account" }, "Your account");
-  const disabled = u.status === "disabled";
   return h("div", { class: "cell-actions" },
     u.status === "invited" ? h("button", { type: "button", class: "btn small", onclick: () => resetLink(u) }, icon("refresh"), "Resend invite") : null,
-    menu("", [
-      u.status !== "invited" ? { label: "Reset password", icon: "key", run: () => resetLink(u) } : null,
-      u.twoFactor ? { label: "Reset two-factor sign-in", icon: "shield", run: () => modal({
-        title: `Reset two-factor sign-in for ${u.name}?`, kicker: "Users", confirm: "Reset",
-        body: h("p", { class: "muted" }, `For when ${u.name} lost their phone and recovery codes. They sign in with their password, then set it up again.`),
-        run: async () => { await api(`users/${u.id}/two-factor`, { method: "DELETE" }); toast(`Two-factor sign-in is off for ${u.name}.`, "success"); await sync(); },
-      }) } : null,
-      u.status === "active" ? { label: "Sign out everywhere", icon: "exit", run: () => modal({
-        title: `Sign ${u.name} out everywhere?`, kicker: "Users", confirm: "Sign out",
-        body: h("p", { class: "muted" }, "They must sign in again everywhere. Their password stays."),
-        run: async () => { await api(`users/${u.id}/signout`, { method: "POST" }); toast(`${u.name} was signed out everywhere.`, "success"); },
-      }) } : null,
-      { label: disabled ? "Enable" : "Disable", icon: disabled ? "play" : "stop", run: () => modal({
-        title: disabled ? `Enable ${u.name}?` : `Disable ${u.name}?`, kicker: "Users", confirm: disabled ? "Enable" : "Disable",
-        body: h("p", { class: "muted" }, disabled ? "They can sign in again." : "They’re signed out until you enable the account."),
-        run: async () => { await api(`users/${u.id}`, { method: "PATCH", body: { disabled: !disabled } }); await sync(); },
-      }) },
-      "-",
-      { label: "Delete user", icon: "trash", danger: true, run: () => modal({
-        title: `Delete ${u.name}?`, kicker: "Users", confirm: "Delete user", tone: "danger", typed: u.username,
-        body: h("p", { class: "muted" }, "The account and its sessions are removed. Events are kept."),
-        run: async () => { await api(`users/${u.id}`, { method: "DELETE" }); toast(`${u.name} was deleted.`, "success"); await sync(); },
-      }) },
-    ].filter(Boolean), { cls: "small ghost icon-only", labelIcon: "more", ariaLabel: `More actions for ${u.name}`, chevron: false }));
+    menu("", accountActions(u), { cls: "small ghost icon-only", labelIcon: "more", ariaLabel: `More actions for ${u.name}`, chevron: false }));
 }
 
 const FILTERS = [["all", "All"], ["active", "Active"], ["invited", "Invited"], ["disabled", "Disabled"]];
@@ -156,8 +167,11 @@ export function usersView() {
       && (!ui.query || u.name.toLowerCase().includes(ui.query) || u.username.includes(ui.query)));
     list.replaceChildren(shown.length ? dataTable({ caption: "Accounts", rows: shown, columns: [
       { key: "name", label: "User", value: u => h("div", { class: "db-cell" }, avatar(u.name), h("span", { class: "stack" },
-        h("strong", null, u.name, state.me?.id === u.id ? h("span", { class: "chip neutral you-chip" }, "You") : null), h("small", null, u.username))) },
-      { key: "role", label: h("span", { class: "th-help" }, "Role", roleHelp), value: roleCell },
+        h("strong", null, h("a", { class: "open-link", href: `#/settings/users/${u.id}` }, u.name), state.me?.id === u.id ? h("span", { class: "chip neutral you-chip" }, "You") : null),
+        h("small", null, u.username))) },
+      { key: "role", label: h("span", { class: "th-help" }, "Role", roleHelp), value: u => u.role !== "admin" && scoped(u.scope)
+        ? h("div", { class: "stack role-stack" }, roleCell(u), h("small", { class: "scope-line", title: `Only databases ${scopeText(u.scope)}` }, icon("lock"), "Some databases"))
+        : roleCell(u) },
       { key: "status", label: "Status", value: statusCell },
       { key: "last", label: "Last sign-in", value: u => u.lastLoginAt ? h("span", { title: when(u.lastLoginAt) }, ago(u.lastLoginAt)) : h("span", { class: "muted" }, "Never") },
       { key: "actions", label: h("span", { class: "sr-only" }, "Actions"), cls: "actions", value: rowActions },

@@ -7,6 +7,8 @@ import { databaseActions, start, confirmReboot } from "./actions.mjs";
 import { sparkline } from "./charts.mjs";
 import { replicationChip, lagLabel } from "./replicas.mjs";
 import { multiServer, serverLabel, servers } from "./servers.mjs";
+import { scoped, scopeText } from "./scope.mjs";
+import { bulkBar } from "./bulk.mjs";
 
 // Kept across visits so filters and the preview survive navigation.
 const ui = { q: "", engine: "", server: "", status: "", sort: { key: "name", dir: "asc" }, selected: "" };
@@ -195,12 +197,17 @@ export function databasesView() {
   const summary = h("p", { class: "muted fleet-summary" });
   const list = h("div", { class: "fleet-list" });
   const side = h("div", { class: "fleet-side" });
+  const bulk = h("div", { class: "bulk-slot" });
   let pageSig = "", pageIndex = 0;
+  // Rows ticked for a bulk action, kept across filters and pages.
+  const picked = new Set();
+  let lastPick = "", pageNames = [], shownNames = new Set(), bulkSig = "";
   const layout = h("div", { class: "fleet-layout" }, h("section", { class: "panel fleet-panel" },
     h("div", { class: "toolbar fleet-toolbar" }, chips, h("div", { class: "toolbar-end" }, h("label", { class: "search" }, icon("search"), search, h("kbd", null, "/")), engineSel, serverSel)),
-    list), side);
+    bulk, list), side);
   const el = h("div", { class: "fleet-page" },
-    h("div", { class: "page-head" }, h("div", null, h("h1", null, "Databases"), summary),
+    h("div", { class: "page-head" }, h("div", null, h("h1", null, "Databases"), summary,
+      scoped(state.me?.scope) ? h("p", { class: "hint note-line scope-note" }, icon("lock"), h("span", null, `You see the databases you reach: those ${scopeText(state.me.scope)}.`)) : null),
       can("operator") ? h("div", { class: "page-actions" }, h("a", { class: "btn primary", id: "new-db", href: "#/databases/new" }, icon("plus"), "Create database")) : null),
     layout);
 
@@ -215,6 +222,53 @@ export function databasesView() {
     ui.selected = "";
     render();
     list.querySelector(`tr[data-name="${name}"]`)?.focus();
+  }
+
+  // Shift-click ticks every row between the last one and this one.
+  function pick(name, on, range) {
+    const i = pageNames.indexOf(lastPick), j = pageNames.indexOf(name);
+    const names = range && i >= 0 && j >= 0 ? pageNames.slice(Math.min(i, j), Math.max(i, j) + 1) : [name];
+    for (const n of names) on ? picked.add(n) : picked.delete(n);
+    lastPick = name;
+    refreshPicks();
+  }
+  // The ticks, the header box and the bar, without drawing the table again.
+  function refreshPicks() {
+    if (!can("operator")) picked.clear();
+    for (const n of [...picked]) if (!instance(n)) picked.delete(n);
+    for (const tr of list.querySelectorAll("tr.fleet-row")) {
+      const on = picked.has(tr.dataset.name);
+      tr.classList.toggle("picked", on);
+      const box = tr.querySelector(".c-pick input");
+      if (box) box.checked = on;
+    }
+    const all = list.querySelector("th.c-pick input");
+    if (all) {
+      const n = pageNames.filter(x => picked.has(x)).length;
+      all.checked = n > 0 && n === pageNames.length;
+      all.indeterminate = n > 0 && n < pageNames.length;
+    }
+    const chosen = [...picked].map(instance).filter(Boolean);
+    const hidden = chosen.filter(d => !shownNames.has(d.name)).length;
+    const sig = JSON.stringify([hidden, chosen.map(d => [d.name, d.status, d.busy, d.pendingRestore, d.tags])]);
+    if (sig === bulkSig) return;
+    bulkSig = sig;
+    bulk.replaceChildren(chosen.length ? bulkBar(chosen, {
+      hidden,
+      clear: () => { picked.clear(); refreshPicks(); },
+      begin: () => { picked.clear(); refreshPicks(); },
+      end: (failed) => { failed.forEach(n => picked.add(n)); refreshPicks(); },
+    }) : "");
+  }
+  function pickCell(d) {
+    const box = h("input", { type: "checkbox", checked: picked.has(d.name), "aria-label": `Select ${d.name}` });
+    box.addEventListener("click", (e) => pick(d.name, box.checked, e.shiftKey));
+    return h("td", { class: "c-pick" }, h("label", { class: "pick" }, box));
+  }
+  function pickAllCell() {
+    const box = h("input", { type: "checkbox", "aria-label": "Select all databases on this page" });
+    box.addEventListener("click", () => { pageNames.forEach(n => box.checked ? picked.add(n) : picked.delete(n)); refreshPicks(); });
+    return h("th", { scope: "col", class: "c-pick" }, h("label", { class: "pick" }, box));
   }
 
   function renderChips(all) {
@@ -234,7 +288,8 @@ export function databasesView() {
 
   function row({ d, child }) {
     const tags = Object.entries(d.tags || {});
-    const tr = h("tr", { class: `fleet-row${child ? " child" : ""}${d.name === ui.selected ? " selected" : ""}`, tabindex: "0", "data-name": d.name },
+    const tr = h("tr", { class: `fleet-row${child ? " child" : ""}${d.name === ui.selected ? " selected" : ""}${picked.has(d.name) ? " picked" : ""}`, tabindex: "0", "data-name": d.name },
+      can("operator") ? pickCell(d) : null,
       h("td", { class: "c-name" }, h("div", { class: "db-cell" }, child ? h("span", { class: "tree", "aria-hidden": "true" }) : null, engineBadge(d),
         h("span", { class: "stack" }, h("a", { href: `#/databases/${d.name}`, class: "db-link", "aria-label": `Open ${d.name}` }, d.name),
           h("small", null, d.engineLabel, d.replicaOf ? [" · replica of ", h("span", { class: "of" }, d.replicaOf)] : null),
@@ -250,7 +305,7 @@ export function databasesView() {
       h("td", { class: "c-backups" }, backupsCell(d)),
       h("td", { class: "c-actions" }, rowMenu(d)));
     tr.addEventListener("click", (e) => {
-      if (e.target.closest("a, button, .menu-wrap, input, select")) return;
+      if (e.target.closest("a, button, .menu-wrap, input, select, .c-pick")) return;
       select(d.name);
     });
     tr.addEventListener("keydown", (e) => {
@@ -297,20 +352,31 @@ export function databasesView() {
       pageIndex = Math.min(pageIndex, pages.length - 1);
       const [from, to] = pages[pageIndex];
       const turn = (step) => { pageIndex += step; render(); list.scrollIntoView({ block: "nearest" }); };
-      list.replaceChildren(h("div", { class: "table-wrap fleet-wrap" }, h("table", { id: "fleet-list", class: "fleet" },
-        h("caption", { class: "sr-only" }, "Databases. Select a row to preview it."),
-        h("thead", null, h("tr", null, headCell("name", "Database", "c-name"), headCell("status", "Status", "c-status"), headCell("port", "Endpoint", "c-endpoint"),
+      pageNames = rows.slice(from, to).map(r => r.d.name);
+      const pickable = can("operator");
+      list.replaceChildren(h("div", { class: "table-wrap fleet-wrap" }, h("table", { id: "fleet-list", class: `fleet${pickable ? " pickable" : ""}` },
+        h("caption", { class: "sr-only" }, pickable ? "Databases. Select a row to preview it, or tick rows to act on several." : "Databases. Select a row to preview it."),
+        h("thead", null, h("tr", null, pickable ? pickAllCell() : null, headCell("name", "Database", "c-name"), headCell("status", "Status", "c-status"), headCell("port", "Endpoint", "c-endpoint"),
           headCell("size", "Size", "c-size"), headCell("load", "Load", "c-load"), headCell("backups", "Backups", "c-backups"), headCell("", h("span", { class: "sr-only" }, "Actions"), "c-actions"))),
         h("tbody", null, rows.slice(from, to).map(row)))),
         pager({ from, to, total: rows.length, label: "Database pages", onPrev: () => turn(-1), onNext: () => turn(1) }));
       if (focused) list.querySelector(`tr[data-name="${focused}"]`)?.focus({ preventScroll: true });
     }
+    shownNames = new Set(shown.map(d => d.name));
+    if (!shown.length) pageNames = [];
+    refreshPicks();
     const d = instance(ui.selected);
     layout.classList.toggle("with-preview", Boolean(d));
     side.replaceChildren(d ? preview(d, closePreview) : "");
   }
 
-  const onKey = (e) => { if (e.key === "Escape" && ui.selected && !document.querySelector("dialog[open]")) closePreview(); };
+  // Escape closes the preview, then clears the ticks; not while a dialog,
+  // a menu or a text field has it.
+  const onKey = (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]") || e.target.closest?.("select, textarea, input:not([type=checkbox])")) return;
+    if (ui.selected) closePreview();
+    else if (picked.size) { picked.clear(); refreshPicks(); }
+  };
   document.addEventListener("keydown", onKey);
   const onWidth = () => { if (!wide.matches && ui.selected) { ui.selected = ""; render(); } };
   wide.addEventListener("change", onWidth);

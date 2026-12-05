@@ -48,6 +48,10 @@ type backup struct {
 	KeyID string `json:"keyId,omitempty"`
 	// The latest restore drill of this backup.
 	Drill *drillResult `json:"drill,omitempty"`
+	// The source's tags and server, for scoped access once it is gone, and
+	// offered again when restoring. Older backups have neither.
+	Tags   map[string]string `json:"tags,omitempty"`
+	Server string            `json:"server,omitempty"`
 }
 
 func (m *manager) backupDir() string { return filepath.Join(m.dir, "backups") }
@@ -301,7 +305,8 @@ func (m *manager) snapshot(ctx context.Context, r record, kind string, final boo
 		return b, fail(502, "The database returned an empty backup.")
 	}
 	b = backup{ID: randomHex(16), Name: r.Name, Engine: r.Engine, Version: r.version(), Created: time.Now().UTC(), Bytes: info.Size(), DiskGiB: r.DiskGiB,
-		Kind: kind, Final: final, Note: note, CPUs: r.CPUs, MemoryMiB: r.MemoryMiB, Parameters: maps.Clone(r.Parameters)}
+		Kind: kind, Final: final, Note: note, CPUs: r.CPUs, MemoryMiB: r.MemoryMiB, Parameters: maps.Clone(r.Parameters),
+		Tags: maps.Clone(r.Tags), Server: serverKey(r.Server)}
 	if z != nil {
 		b.Compression = "gzip"
 	}
