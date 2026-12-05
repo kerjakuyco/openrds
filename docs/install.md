@@ -205,7 +205,11 @@ Under **Settings → Users**, click **Invite user**, choose a role and send the 
 
 Teammates open the link through their own SSH tunnel, like in [step 3](#3-open-the-console). Give each of them their own SSH user on the server.
 
-Under **Settings → Security**, choose how long a sign-in lasts and whether idle people are signed out. **Settings → Audit log** shows who signed in and what they changed, from which address.
+Turn on two-factor sign-in for your own account under **Settings → Account**: a code from an authenticator app on your phone after the password. Save the recovery codes it shows somewhere other than your phone.
+
+![Settings → Account: setting up two-factor sign-in with a QR code](images/two-factor.png)
+
+Then, under **Settings → Security**, you can require it for administrators or for everyone, choose how long a sign-in lasts, and whether idle people are signed out. **Settings → Audit log** shows who signed in and what they changed, from which address.
 
 ## 10. (Optional) Allow connections from the internet
 
@@ -270,6 +274,7 @@ docker compose down -v
 - Keep Ubuntu's automatic security updates on (`unattended-upgrades`, on by default), and restart when `apt` asks.
 - Install new versions of OpenRDS from **Settings → Updates** when a dot shows beside **Settings**.
 - Give each person their own OpenRDS account and SSH user, with the smallest role that works.
+- Turn on two-factor sign-in for your account, and require it for administrators under **Settings → Security**.
 - Under **Settings → Security**, sign people out when idle, and keep the audit log as long as your policy asks.
 - Look through the **Audit log** now and then. **Check integrity** confirms no entry was changed or removed.
 - Require TLS before opening a database to the internet, and allow only the addresses that need it.
@@ -297,6 +302,14 @@ Then open http://127.0.0.1:9090.
 ```sh
 cd ~/openrds && sudo docker compose exec openrds openrds reset-password YOUR_USERNAME
 ```
+
+**I lost the phone with my authenticator app.** On the sign-in page, choose **Use a recovery code** and enter one of the codes you saved. Without them, another administrator can reset two-factor sign-in under **Settings → Users**. If you are the only administrator, run this on the server, then sign in with your password and set it up again:
+
+```sh
+cd ~/openrds && sudo docker compose exec openrds openrds reset-two-factor YOUR_USERNAME
+```
+
+**OpenRDS says my two-factor code isn't right.** Codes change every 30 seconds: enter the newest one. If it still fails, turn on automatic date and time on your phone: a phone clock more than 30 seconds off can give codes OpenRDS doesn't accept.
 
 **I want the console on another port, or more frequent monitoring.** On the server, copy `.env.example` to `.env` in `~/openrds`, set `OPENRDS_PORT` or `OPENRDS_METRICS_INTERVAL`, and run `sh install.sh` there.
 

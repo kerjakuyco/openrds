@@ -46,10 +46,11 @@ Each database runs in its own container with its own volume, network and generat
 - **Fast at any size.** Lists of databases, backups and events come in pages, so the console stays quick with hundreds of databases and thousands of backups, even over a slow SSH tunnel.
 - **Easy to operate.** Monitoring charts with connections, throughput, cache hit ratio, the longest running statement and data volume use, Performance insights with the top statements and what runs now, logs and events, deletion protection, settings that apply now or at the next restart, and a dashboard that recommends what to fix. Snapshots and restores of large databases finish even if your browser disconnects, and backups never fill the disk your databases need.
 - **Made for teams.** Accounts with admin, operator and viewer roles, invitations and password resets. Everyone sees and ends their own sessions, and sensitive actions ask for the password again.
+- **Two-factor sign-in.** A code from any authenticator app after the password, with one-time recovery codes for a lost phone. Admins can require it for administrators or for everyone, and reset it for someone who lost both.
 - **An audit log you can check.** Every sign-in, change, password reveal and refusal, with who, from which address and browser, and the outcome. Filter it, export it as CSV or JSON Lines, and check that no entry was edited or removed. Admins set password rules, session and idle timeouts, and which addresses may open the console.
 - **Alarms on what matters.** Recommended alarms watch every database from the start: CPU, memory, connections, replica lag and data volume above a threshold for a few minutes, plus long-running statements. Change the thresholds, add your own for a few databases or a tag, and see what fires on the dashboard.
 - **Engine patches in a maintenance window.** Each database runs one exact build of its engine image until a patch applies. New builds, such as PostgreSQL 18.7 or a rebuild with operating system fixes, apply in a weekly window you choose, replicas first and after a snapshot, or wait for you to apply them.
-- **Alerts where you work.** Slack, Discord, Telegram, webhook or email messages when an alarm fires, a database turns unhealthy, crashes or runs out of memory, an operation fails, disk space runs low, an engine patch is ready, or sign-ins are locked and security settings change.
+- **Alerts where you work.** Slack, Discord, Telegram, webhook or email messages when an alarm fires, a database turns unhealthy, crashes or runs out of memory, an operation fails, disk space runs low, an engine patch is ready, or sign-ins are locked, a recovery code is used and security settings change.
 - **Updates from the dashboard.** The console checks for new versions and lists what changed. **Update now** rebuilds and restarts the console while your databases keep running, and goes back to the old version by itself if the new one doesn't start.
 - **Simple to run.** One Go binary and Docker on an Ubuntu LTS server. No external services, no frontend build step.
 
@@ -84,11 +85,15 @@ A database keeps its version until you upgrade it: **Upgrade** moves it to a new
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/audit.png" alt="Settings → Audit log: who signed in or changed what, from which address and browser, and the outcome"><p align="center"><b>Audit log</b></p></td>
-    <td width="50%"><img src="docs/images/security.png" alt="Settings → Security: password rules, session and idle limits, allowed addresses and audit log retention"><p align="center"><b>Security settings</b></p></td>
+    <td width="50%"><img src="docs/images/security.png" alt="Settings → Security: password rules, two-factor sign-in requirement, session and idle limits, audit log retention and allowed addresses"><p align="center"><b>Security settings</b></p></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/updates.png" alt="Settings → Updates: the version that runs, the new changes since, and the Update now button"><p align="center"><b>Updates from the dashboard</b></p></td>
-    <td width="50%"><img src="docs/images/users.png" alt="Settings → Users: people, their roles and status, and pending invitations"><p align="center"><b>Users and roles</b></p></td>
+    <td width="50%"><img src="docs/images/users.png" alt="Settings → Users: people, their roles, status and two-factor sign-in, and pending invitations"><p align="center"><b>Users and roles</b></p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/two-factor.png" alt="Setting up two-factor sign-in from the account page: a QR code for an authenticator app and the first code"><p align="center"><b>Two-factor setup</b></p></td>
+    <td width="50%"><img src="docs/images/sign-in-code.png" alt="Signing in with two-factor sign-in: the code from the authenticator app after the password, or a recovery code"><p align="center"><b>Sign in with a code</b></p></td>
   </tr>
 </table>
 
@@ -158,7 +163,7 @@ flowchart LR
 | Guide | What's inside |
 | --- | --- |
 | [Install guide](docs/install.md) | Set up an Ubuntu 26.04 VPS step by step, with screenshots: prepare the server, install, first database, backups, alerts, team, internet access, more servers, updates, uninstall and troubleshooting. |
-| [User guide](docs/guide.md) | Databases and versions, access and security, servers, connection pooling, read replicas, settings, backups, point-in-time recovery, restore drills and encrypted backup storage, accounts and roles, security settings and the audit log, updates, maintenance windows and engine patches, alarms and notifications, monitoring, where state lives. |
+| [User guide](docs/guide.md) | Databases and versions, access and security, servers, connection pooling, read replicas, settings, backups, point-in-time recovery, restore drills and encrypted backup storage, accounts and roles, two-factor sign-in, security settings and the audit log, updates, maintenance windows and engine patches, alarms and notifications, monitoring, where state lives. |
 | [HTTP API](docs/api.md) | Authentication, every endpoint, the roles they need, and examples. |
 | [Contributing](CONTRIBUTING.md) | Development setup, project layout, tests and pull requests. |
 | [Security policy](SECURITY.md) | How to report a vulnerability privately. |

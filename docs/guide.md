@@ -239,7 +239,7 @@ Five failed sign-ins in a row lock that username for 30 seconds, doubling up to 
 
 **Sessions** are kept on the server; the browser holds only a random secret in an HTTP-only cookie. A session lasts 12 hours, and can also end after a while without use (see [Security settings](#security-settings)). The console's own refreshes, such as the list every 15 seconds or live charts and logs, don't count as use. **Settings → Account → Sessions** lists where you're signed in, with the browser, address and last activity, and signs out any one of them; **Sign out other sessions** ends all but this one, and so does changing your password. An admin can sign someone out everywhere from **Settings → Users**.
 
-**Confirm it's you.** Revealing or resetting a database password, adding, changing or deleting a database user, downloading or deleting a backup, deleting a database, exporting the audit log, and every change only an admin can make ask for your password again when you last entered it more than 15 minutes ago. Each of them starts the 15 minutes again, so a series of changes asks once. Scripts that send the API key are not asked.
+**Confirm it's you.** Revealing or resetting a database password, adding, changing or deleting a database user, downloading or deleting a backup, deleting a database, exporting the audit log, setting up or turning off two-factor sign-in, new recovery codes, and every change only an admin can make ask for your password again when you last entered it more than 15 minutes ago. Each of them starts the 15 minutes again, so a series of changes asks once. Scripts that send the API key are not asked.
 
 Events record who did what: an account name, `command line` for the reset command below, `API key` for scripts, or OpenRDS itself for scheduled work. The [audit log](#audit-log) records more: sign-ins, refusals, and where each request came from.
 
@@ -251,6 +251,26 @@ docker compose exec openrds openrds reset-password YOUR_USERNAME
 
 Accounts decide who can do what once connected; the network decides who can connect. The console still listens only on the VPS, so each person reaches it through their own SSH tunnel, or through a TLS reverse proxy you put in front of it.
 
+### Two-factor sign-in
+
+With two-factor sign-in, OpenRDS asks for a code from an authenticator app on your phone after your password, so a stolen password alone can't open the console. Any app for time-based codes works, such as Google Authenticator, Microsoft Authenticator, 1Password or Bitwarden.
+
+**Set it up** from **Settings → Account → Two-factor sign-in**: scan the QR code with the app, then enter the 6-digit code it shows. On the phone itself, **Can't scan it?** opens the key in the app or shows it for typing. The app lists the account as OpenRDS with your username and the server's name. OpenRDS then shows ten **recovery codes**, this once: copy or download them and keep them somewhere other than your phone, such as a password manager. Turning it on signs out your other sessions, which were signed in with the password alone.
+
+**Sign in** with your password, then the newest code from the app. Each code works once. The one before and the one after are accepted too, for a phone clock a little off. Wrong codes count toward the same lock as wrong passwords, and after five of them, or five minutes, OpenRDS asks for the password again. A password reset link asks for the code too.
+
+**Lost your phone?** Choose **Use a recovery code** instead. Each recovery code works once, and signing in with one is sent to the **Security** notification channels. The account page shows how many are left and warns at three; **New recovery codes** replaces them all, used or not. Without the phone or the codes, another administrator resets two-factor sign-in from **Settings → Users**, and you sign in with your password and set it up again. If you are the only administrator, run this on the server, in the OpenRDS folder:
+
+```sh
+docker compose exec openrds openrds reset-two-factor YOUR_USERNAME
+```
+
+**New phone?** Turn two-factor sign-in off and set it up again on the new phone. If it's required for your role, an administrator resets it instead.
+
+**Require it** under [Settings → Security](#security-settings), for administrators or for everyone. Anyone it applies to who hasn't set it up does so before anything else: right after the password, or at their next click when already signed in. You need it on your own account before you can require it for your role. Scripts that send the API key are never asked for a code.
+
+The audit log records each step: setup, sign-ins with the kind of code, wrong codes, new recovery codes, turning it off and resets. Turning it off and resets also go to the **Security** channels.
+
 ## Security settings
 
 Admins change these under **Settings → Security**. Each panel saves on its own, and the change is recorded in the audit log and sent to the **Security** notification channels.
@@ -259,6 +279,7 @@ Admins change these under **Settings → Security**. Each panel saves on its own
 | --- | --- | --- |
 | **Minimum length** | 10 characters | 10 to 64 characters, for new passwords. |
 | **Block easy-to-guess passwords** | On | Refuses common words and patterns, repeated or sequential characters, and the person's own name. |
+| **Two-factor sign-in: require it for** | No one: each person decides | Administrators, or everyone. Anyone it applies to without it sets it up before going on; see [Two-factor sign-in](#two-factor-sign-in). |
 | **Sign out after** | 12 hours | 1 hour to 1 week from sign-in. Shortening it ends older sessions at once. |
 | **Sign out when idle for** | Never | 5 minutes to 24 hours without use, and no longer than the session. |
 | **Allowed addresses** | Anyone who reaches the console | Addresses or ranges, such as `203.0.113.7` or `203.0.113.0/24`, that may open the console. The server itself is always let in, so the command line keeps working, and `/healthz` always answers. OpenRDS refuses a list that leaves out the address you are saving from. |
@@ -273,7 +294,7 @@ When the console is reached over HTTPS, through a trusted proxy or directly, its
 
 **Settings → Audit log** records who did what, from where, for admins:
 
-- sign-ins and sign-outs, including failures with the username that was tried, locks, and invitations accepted;
+- sign-ins and sign-outs, including failures with the username that was tried, wrong two-factor codes, locks, and invitations accepted;
 - every change through the console, the API or the command line;
 - password reveals, backup downloads and audit log exports;
 - requests refused for lack of a role, and visits from addresses outside the allowlist.
@@ -332,7 +353,7 @@ Admins choose where OpenRDS sends problems under **Settings → Notifications**,
 | **Failed operations** | Any operation in Events that failed, such as an automated backup, a [restore drill](#restore-drills), a restore or a copy to backup storage. The same failure is sent again only after 6 hours, so a copy retried every 10 minutes sends one message. |
 | **Disk space** | Free space for backups falls below twice the reserve, falls below the reserve so backups pause, and recovers. |
 | **Maintenance** | An engine patch is ready for a database that you patch yourself, once per build, or one applied in a maintenance window ([more](#maintenance-and-engine-patches)). Channels set up before engine patches existed receive it when they receive database health. |
-| **Security** | Sign-ins are locked after repeated failures, someone becomes an admin, security settings change, or an address outside the allowlist opens the console. The same lock or address is sent again only after an hour. Channels added before this kind existed don't include it: edit them to tick **Security**. |
+| **Security** | Sign-ins are locked after repeated failures, someone signs in with a recovery code, two-factor sign-in is turned off or reset, someone becomes an admin, security settings change, or an address outside the allowlist opens the console. The same lock or address is sent again only after an hour. Channels added before this kind existed don't include it: edit them to tick **Security**. |
 
 OpenRDS checks every database once a minute. Changes an operation makes, such as a reboot or a stop you asked for, are not alerts, and the first check after the console starts only takes note. Health changes also appear in **Events**, where OpenRDS is shown as their author.
 
@@ -375,7 +396,7 @@ The sidebar holds the pages you use every day: Dashboard, Databases, Backups, Se
 
 ## Where state lives
 
-- `openrds_control` is the Docker volume mounted at `/var/lib/openrds`. It holds the API key (`admin-token`), accounts (`users.json`, with password hashes), sessions (`sessions.json`, with only a hash of each browser's secret), security settings (`security.json`), the audit log (`audit/`), the last update's progress (`update/run.json`), instance metadata and database passwords, backup storage settings (`offsite.json`) and the keys that encrypt its copies (`backup-keys.json`), notification settings (`notifications.json`), alarms (`alarms.json`, and the ones firing in `alarm-state.json`), engine patch checks (`patches.json`), restore drill results (`drills.json`), the TLS certificate authority and database certificates (`tls/`), generated Compose overrides, activity history, metric history, and completed backups.
+- `openrds_control` is the Docker volume mounted at `/var/lib/openrds`. It holds the API key (`admin-token`), accounts (`users.json`, with password hashes, two-factor keys and hashes of recovery codes), sessions (`sessions.json`, with only a hash of each browser's secret), security settings (`security.json`), the audit log (`audit/`), the last update's progress (`update/run.json`), instance metadata and database passwords, backup storage settings (`offsite.json`) and the keys that encrypt its copies (`backup-keys.json`), notification settings (`notifications.json`), alarms (`alarms.json`, and the ones firing in `alarm-state.json`), engine patch checks (`patches.json`), restore drill results (`drills.json`), the TLS certificate authority and database certificates (`tls/`), generated Compose overrides, activity history, metric history, and completed backups.
 - Each database has its own named data volume. Its internal Compose project name is in `instances/<name>.json` in the control volume. Treat this metadata as secret.
 - The control plane uses the host Docker socket to operate these projects and read their statistics, and Docker over SSH for other servers; anyone with shell access to the server, the API key or an administrator account is a trusted operator.
 - Other servers are in `servers/`, and the console's SSH key, pinned host keys and SSH settings in `ssh/`. The key opens Docker on every server, so treat the control volume as secret.

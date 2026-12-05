@@ -39,10 +39,11 @@ The console is plain HTML, CSS and JavaScript modules embedded in the binary, so
 
 | Path | What it does |
 | --- | --- |
-| `main.go`, `cli.go` | Startup, configuration and the `openrds` maintenance commands (`api-key`, `reset-password`, `version`, `gateway`, `update-run`) |
+| `main.go`, `cli.go` | Startup, configuration and the `openrds` maintenance commands (`api-key`, `reset-password`, `reset-two-factor`, `version`, `gateway`, `update-run`) |
 | `api.go`, `auth.go` | HTTP routes, roles, sign-in and asking for the password again before sensitive actions |
 | `sessions.go` | Server-side sessions: their limits, idle sign-out, devices and signing out |
-| `policy.go`, `web/policies.mjs` | Security settings: password rules, session limits, the console allowlist and trusted proxies |
+| `policy.go`, `web/policies.mjs` | Security settings: password rules, the two-factor requirement, session limits, the console allowlist and trusted proxies |
+| `twofactor.go`, `totp.go`, `qr.go`, `web/twofactor.mjs` | Two-factor sign-in: the second step of a sign-in, setup and recovery codes, authenticator codes (RFC 6238) and the QR code encoder |
 | `audit.go`, `web/audit.mjs` | The audit log: monthly files in a hash chain, the newest entries in memory, search, export and the integrity check |
 | `update.go`, `web/updates.mjs` | Updates from the console: checking the branch with git, and the short-lived updater container that pulls, rebuilds, restarts and rolls back |
 | `serve.go` | Responses on the wire: compressed, revalidated console files and compressed JSON |
