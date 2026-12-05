@@ -2,6 +2,7 @@
 // three-step wizard to add one.
 import { h, icon, btn, api, modal, menu, bytes, plural, codeBlock, alertBox, nextId, toast, chip, copyText } from "./lib.mjs";
 import { state, subscribe, sync, can } from "./store.mjs";
+import { diskSummary } from "./disks.mjs";
 
 export const servers = () => state.servers || [];
 export const multiServer = () => servers().length > 1;
@@ -156,6 +157,7 @@ function memoryBar(s) {
 function serverCard(s) {
   const actions = can("admin") ? menu("", [
     { label: "Edit", icon: "edit", run: () => editServer(s) },
+    { label: "Disks", icon: "disk", run: () => { location.hash = `#/servers/${s.id}/disks`; } },
     !s.local && { label: "Remove", icon: "trash", danger: true, disabled: s.databases.length > 0, reason: s.databases.length ? "Move or delete its databases first" : "", run: () => removeServer(s) },
   ].filter(Boolean), { cls: "icon-only small ghost", labelIcon: "more", chevron: false, ariaLabel: `Actions for ${s.name}` }) : null;
   const rows = [
@@ -172,6 +174,7 @@ function serverCard(s) {
         h("small", null, s.info ? `${s.info.cpus} vCPU · Docker ${s.info.dockerVersion}` : s.reachable ? "" : "Can’t connect over SSH")),
       h("div", { class: "srv-head-end" }, serverStatus(s), actions)),
     s.reachable ? memoryBar(s) : alertBox((s.problem || "No answer.").slice(0, 200), "error"),
+    s.reachable ? diskSummary(s) : null,
     h("dl", { class: "srv-rows" }, rows.map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v)))),
     h("footer", { class: "srv-foot" },
       dbs.length ? h("div", { class: "srv-dbs" }, dbs.slice(0, 4).map(n => h("a", { class: "tag-chip", href: `#/databases/${n}` }, n)),

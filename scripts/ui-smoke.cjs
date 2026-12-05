@@ -396,6 +396,15 @@ async function run() {
     await wizard.getByLabel("SSH address").waitFor();
     await wizard.getByRole("button", { name: "Back" }).click();
     await wizard.getByRole("button", { name: "Cancel" }).click();
+    // Disks: the card leads to the server's disks, with the system disk and how to add more.
+    await thisServer.getByRole("link", { name: /^(Add disks|Disks)$/ }).click();
+    await page.waitForURL(/#\/servers\/local\/disks$/);
+    await page.getByRole("heading", { name: "Disks", exact: true }).waitFor();
+    const systemDisk = page.getByRole("article", { name: "System disk" });
+    await systemDisk.getByText("Ready", { exact: true }).waitFor();
+    await systemDisk.getByRole("link", { name, exact: true }).waitFor();
+    await page.getByRole("heading", { name: /^Found on this server/ }).waitFor();
+    await page.getByRole("heading", { name: "Add more storage" }).waitFor();
 
     // Backups: one page; schedules are a tab, one row per database, changed in place.
     await page.locator('nav#nav [data-nav="backups"]').click();

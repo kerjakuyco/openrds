@@ -787,9 +787,10 @@ type serverInfo struct {
 	Version     string `json:"dockerVersion"`
 	Arch        string `json:"architecture"`
 	OS          string `json:"os,omitempty"`
+	Root        string `json:"dockerRoot,omitempty"` // where Docker keeps volumes and images
 }
 
-const infoFormat = `{"hostname":{{json .Name}},"cpus":{{.NCPU}},"memoryBytes":{{.MemTotal}},"dockerVersion":{{json .ServerVersion}},"architecture":{{json .Architecture}},"os":{{json .OperatingSystem}}}`
+const infoFormat = `{"hostname":{{json .Name}},"cpus":{{.NCPU}},"memoryBytes":{{.MemTotal}},"dockerVersion":{{json .ServerVersion}},"architecture":{{json .Architecture}},"os":{{json .OperatingSystem}},"dockerRoot":{{json .DockerRootDir}}}`
 
 // A server's capacity is read again after this long. Whether another
 // server is reachable is known sooner: every refresh lists its containers.
@@ -855,6 +856,36 @@ type serverView struct {
 	// Where a new database goes unless you choose: the reachable server with
 	// the most memory not yet given to databases.
 	Suggested bool `json:"suggested"`
+	// Its disks as last read: the system disk and those OpenRDS uses.
+	SystemDisk *diskSummary  `json:"systemDisk,omitempty"`
+	Disks      []diskSummary `json:"disks"`
+}
+
+type diskSummary struct {
+	ID        string `json:"id,omitempty"` // empty for the system disk
+	Name      string `json:"name"`
+	State     string `json:"state"`
+	SizeBytes int64  `json:"sizeBytes,omitempty"`
+	FreeBytes int64  `json:"freeBytes,omitempty"`
+}
+
+func (m *manager) diskSummaries(server string) (*diskSummary, []diskSummary) {
+	list := []diskSummary{}
+	v, ok := m.lastDisks(server)
+	if !ok {
+		for _, d := range m.diskList(server) {
+			list = append(list, diskSummary{ID: d.ID, Name: d.Name, State: "unknown"})
+		}
+		return nil, list
+	}
+	var sys *diskSummary
+	if v.System != nil {
+		sys = &diskSummary{Name: "System disk", State: "ready", SizeBytes: v.System.SizeBytes, FreeBytes: v.System.FreeBytes}
+	}
+	for _, d := range v.Disks {
+		list = append(list, diskSummary{ID: d.ID, Name: d.Name, State: d.State, SizeBytes: d.SizeBytes, FreeBytes: d.FreeBytes})
+	}
+	return sys, list
 }
 
 func (m *manager) serverViews(ctx context.Context) ([]serverView, error) {
@@ -867,6 +898,7 @@ func (m *manager) serverViews(ctx context.Context) ([]serverView, error) {
 	var wg sync.WaitGroup
 	for i, s := range list {
 		v := serverView{server: s, Local: s.ID == localServer, Databases: []string{}}
+		v.SystemDisk, v.Disks = m.diskSummaries(s.ID)
 		for _, r := range all {
 			if sameServer(r.Server, s.ID) {
 				v.Databases = append(v.Databases, r.Name)

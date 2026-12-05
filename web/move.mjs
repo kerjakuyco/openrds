@@ -5,6 +5,7 @@ import { h, icon, api, modal, bytes, nextId, toast, copyText, isRunning, alertBo
 import { track, can } from "./store.mjs";
 import { servers, serverOf, roomOf } from "./servers.mjs";
 import { routeTo } from "./replicas.mjs";
+import { diskPicker } from "./disks.mjs";
 
 // Why the database can't move now, if it can't.
 export function moveBlocker(d) {
@@ -41,7 +42,8 @@ export function moveDatabase(d) {
   const group = nextId("to");
   const port = h("input", { type: "number", min: "1024", max: "65535", value: String(d.port), class: "num", id: nextId("port") });
   const address = h("dl", { class: "move-address" });
-  let submit = null;
+  const disk = diskPicker("Where its data lives there.");
+  let submit = null, diskFor = null;
 
   const cards = h("div", { class: "move-targets", role: "radiogroup", "aria-label": "Move to" }, targets.map(s => {
     const r = routeTo(d, s.id);
@@ -61,6 +63,7 @@ export function moveDatabase(d) {
     if (d.privateAccess && chosen.privateAddress) rows.push(["Private network", copyChip(`${chosen.privateAddress}:${p}`)]);
     if (d.publicAccess) rows.push(["Internet", chosen.publicAddress || d.publicHost ? copyChip(`${d.publicHost && d.publicHost !== from?.publicAddress ? d.publicHost : chosen.publicAddress}:${d.publicPort}`) : h("span", { class: "muted" }, `${chosen.name}’s address, port ${d.publicPort}`)]);
     address.replaceChildren(...rows.map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v))));
+    if (diskFor !== chosen.id) { diskFor = chosen.id; disk.show(chosen); }
     if (submit) submit.textContent = `Move to ${chosen.name}`;
   }
   port.addEventListener("input", render);
@@ -73,6 +76,7 @@ export function moveDatabase(d) {
       h("p", { class: "field-label" }, "New address"),
       address,
       h("p", { class: "hint" }, "Update your apps to use it after the move."),
+      disk.el,
       h("ol", { class: "move-plan" },
         h("li", null, h("strong", null, "Copy. "), `${d.name} keeps running while it’s copied.`),
         h("li", null, h("strong", null, "Switch. "), "Writes pause for a few seconds while the copy catches up."),
@@ -85,7 +89,7 @@ export function moveDatabase(d) {
       const r = routeTo(d, chosen.id);
       if (r.error) throw new Error(r.error);
       const to = chosen;
-      track(`Move ${d.name} to ${to.name}`, api(`instances/${d.name}/move`, { method: "POST", body: { server: to.id, port: Number(port.value) } }),
+      track(`Move ${d.name} to ${to.name}`, api(`instances/${d.name}/move`, { method: "POST", body: { server: to.id, port: Number(port.value), disk: disk.value() || "" } }),
         { success: `${d.name} now runs on ${to.name}.` });
     },
   });

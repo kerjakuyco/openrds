@@ -536,6 +536,8 @@ func handler(m *manager, a auth) http.Handler {
 	replicaRoutes(add, m)
 	serverRoutes(add, m)
 	moveRoutes(add, m)
+	diskRoutes(add, m)
+	relocateRoutes(add, m)
 	auditRoutes(add, m)
 	securityRoutes(add, m, a)
 	updateRoutes(add, m)

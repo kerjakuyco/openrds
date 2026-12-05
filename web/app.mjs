@@ -19,6 +19,7 @@ import { updatesView } from "./updates.mjs";
 import { startView } from "./start.mjs";
 import { inSettings, settingsSections } from "./settings-hub.mjs";
 import { serversView } from "./servers.mjs";
+import { disksView } from "./disks.mjs";
 import { renderAuth, renderEnroll } from "./auth.mjs";
 import { initNav } from "./nav.mjs";
 
@@ -52,6 +53,7 @@ const ROUTES = [
   [/^\/snapshots\/([a-f0-9]{32})\/restore$/, operatorOnly(m => restoreView(m[1]))],
   [/^\/backups(?:\/(snapshots|automated|schedules))?$/, m => backupsView(m[1] || "")],
   [/^\/servers$/, () => serversView()],
+  [/^\/servers\/(local|s[0-9a-f]{8})\/disks$/, m => disksView(m[1])],
   [/^\/events$/, () => { markEventsSeen(); return eventsView(); }],
   [/^\/settings\/backup-storage$/, () => inSettings("storage", storageView())],
   [/^\/settings\/alarms$/, () => inSettings("alarms", alarmsView())],

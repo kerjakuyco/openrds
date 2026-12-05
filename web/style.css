@@ -1277,6 +1277,59 @@ dl.rows .row.tight { gap: 8px }
 .srv-reasons li { display: flex; gap: 10px; align-items: flex-start; line-height: 1.45 }
 .srv-reasons .icon { color: var(--accent); flex: none; margin-top: 2px }
 
+/* a server's storage, on its card */
+.srv-disks { display: grid; gap: 7px }
+.srv-disks-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; color: var(--muted) }
+.srv-disks-head a { display: inline-flex; align-items: center; gap: 2px; font-weight: 600; text-decoration: none }
+.srv-disks-head a .icon { width: 14px; height: 14px }
+.srv-disk { display: grid; grid-template-columns: minmax(0, 7.5em) minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 13px }
+.srv-disk > .status { grid-column: 2 / -1; justify-self: start }
+.srv-disk-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.srv-disk .meter { width: 100% }
+.srv-disk small { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap }
+
+/* the Disks page */
+.disk-grid { display: grid; gap: 14px; padding: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); align-items: stretch }
+.disk-card { display: grid; gap: 12px; align-content: start; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); min-width: 0 }
+.disk-card.system { background: var(--surface-2) }
+.disk-card.down { border-color: color-mix(in srgb, var(--critical) 45%, var(--line)); box-shadow: inset 3px 0 0 var(--critical) }
+/* The name and status share the top row; the model and device run under both,
+   so "Hetzner volume · /dev/sdb" stays on one line in a narrow card. */
+.disk-head { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; align-items: center; min-width: 0 }
+.disk-head .disk-icon { grid-row: 1 / span 2 }
+.disk-head .stack { display: contents }
+.disk-head h3 { grid-column: 2; grid-row: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 15px; overflow-wrap: anywhere }
+.disk-head small { grid-column: 2 / -1; grid-row: 2; color: var(--muted); font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere }
+.disk-head-end { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 32px /* as tall as the menu button, so cards without one line up */ }
+.disk-icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 10px; color: var(--accent); background: var(--accent-soft) }
+.disk-card.down .disk-icon { color: var(--critical); background: var(--critical-bg) }
+.disk-usage { display: grid; gap: 7px }
+.disk-usage-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--muted) }
+.disk-usage-head strong { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums }
+.disk-usage .meter { width: 100%; height: 8px }
+.disk-note-actions { margin-top: 8px }
+.disk-foot { padding-top: 12px; border-top: 1px solid var(--line) }
+.disk-dbs { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0 }
+.disk-dbs a.tag-chip { text-decoration: none; display: inline-flex; align-items: center; gap: 4px }
+.tag-chip.pending { border-style: dashed; color: var(--info) }
+.tag-chip .icon { width: 12px; height: 12px }
+.disk-found-list { list-style: none; margin: 0; padding: 0 }
+.disk-found { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-top: 1px solid var(--line); flex-wrap: wrap }
+.disk-found:first-child { border-top: 0 }
+.disk-found > .stack { flex: 1 1 260px; gap: 2px }
+.disk-found strong { font-family: var(--mono); font-size: 13.5px }
+.disk-found small { color: var(--muted); overflow-wrap: anywhere }
+.disk-found small.reason { color: var(--warn) }
+.disk-found.unusable .disk-icon { color: var(--muted); background: var(--surface-3) }
+.disk-found-actions { flex-wrap: wrap; justify-content: flex-end }
+.disk-steps { margin: 0; padding-left: 22px; display: grid; gap: 8px; line-height: 1.5; list-style: decimal }
+.disk-steps li::marker { color: var(--muted); font-weight: 600 }
+.stack-gap-sm { display: grid; gap: 10px; align-content: start; min-width: 0 }
+@media (max-width: 640px) {
+  .disk-found-actions { width: 100%; justify-content: stretch }
+  .disk-found-actions .btn { flex: 1 }
+}
+
 /* the add-server wizard */
 .wizard { display: grid; gap: 18px }
 .wizard-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; flex-wrap: wrap; counter-reset: step }

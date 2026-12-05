@@ -47,7 +47,13 @@ type alarmRule struct {
 
 type alarmConfig struct {
 	Rules []alarmRule `json:"rules"`
+	// The recommended alarms the file has seen: one added later appears once
+	// in older files, and stays deleted when someone deletes it.
+	Version int `json:"version,omitempty"`
 }
+
+// 1: disk space.
+const alarmsVersion = 1
 
 // What a metric measures in one reading of a database, and which databases have it.
 type alarmMetric struct {
@@ -55,9 +61,12 @@ type alarmMetric struct {
 	seconds bool   // a duration rather than a percent
 	applies func(r record) bool
 	value   func(p point, r record) (float64, bool)
+	// Watches the servers' disks rather than databases: every disk OpenRDS
+	// reads, the system disks included. See diskReadings.
+	disks bool
 }
 
-var alarmMetricOrder = []string{"cpu", "memory", "connections", "replicaLag", "disk", "longQuery"}
+var alarmMetricOrder = []string{"cpu", "memory", "connections", "replicaLag", "disk", "longQuery", "diskSpace"}
 
 var alarmMetrics = map[string]alarmMetric{
 	// Percent of its CPU limit, or of the server's CPUs without one.
@@ -99,6 +108,8 @@ var alarmMetrics = map[string]alarmMetric{
 		}
 		return float64(p.DiskUsed) / float64(p.DiskSize) * 100, true
 	}},
+	// Percent of a server disk in use: a system disk or an attached one.
+	"diskSpace": {label: "Disk space", disks: true, applies: func(record) bool { return false }, value: func(point, record) (float64, bool) { return 0, false }},
 	// Seconds the longest running statement has run.
 	"longQuery": {label: "Longest statement", seconds: true, applies: func(r record) bool { return r.Engine == "postgres" || r.Engine == "mysql" },
 		value: func(p point, _ record) (float64, bool) {
@@ -127,7 +138,12 @@ func recommendedAlarms() []alarmRule {
 		{ID: "disk", Metric: "disk", Threshold: 85, Minutes: 5, Severity: "warning", Enabled: true},
 		// Analytics queries can run for long on purpose, so this one starts off.
 		{ID: "long-query", Metric: "longQuery", Threshold: 1800, Minutes: 1, Severity: "warning", Enabled: false},
+		diskSpaceAlarm(),
 	}
+}
+
+func diskSpaceAlarm() alarmRule {
+	return alarmRule{ID: "disk-space", Metric: "diskSpace", Threshold: 85, Minutes: 5, Severity: "warning", Enabled: true}
 }
 
 // ---------- wording
@@ -183,6 +199,8 @@ func (a alarmRule) title() string {
 		return "Connections above " + metric.threshold(a.Threshold) + " of the maximum"
 	case "disk":
 		return "Data volume above " + metric.threshold(a.Threshold) + " full"
+	case "diskSpace":
+		return "Disk above " + metric.threshold(a.Threshold) + " full"
 	case "longQuery":
 		return "Statement running over " + metric.threshold(a.Threshold)
 	}
@@ -196,6 +214,8 @@ func (a alarmRule) resolvedTitle() string {
 		return "Connections back below " + metric.threshold(a.Threshold) + " of the maximum"
 	case "disk":
 		return "Data volume back below " + metric.threshold(a.Threshold) + " full"
+	case "diskSpace":
+		return "Disk back below " + metric.threshold(a.Threshold) + " full"
 	case "longQuery":
 		return "No statement running over " + metric.threshold(a.Threshold)
 	}
@@ -246,6 +266,13 @@ func (a alarmRule) detail(r record, value float64, latest *point) string {
 	return ""
 }
 
+// What a disk space alarm saw, and what helps.
+func diskAlarmDetail(d diskReading, value float64) string {
+	free := sizeLabel(uint64(max(d.Size-d.Used, 0)))
+	return fmt.Sprintf("%s is %.0f%% full: %s free of %s. Databases stop taking writes when it is full. Grow the volume at your provider, add a disk, or move databases to a disk with room.",
+		d.Label, value, free, sizeLabel(uint64(d.Size)))
+}
+
 func (a alarmRule) resolvedDetail(value float64) string {
 	metric := alarmMetrics[a.Metric]
 	if a.Metric == "longQuery" {
@@ -280,7 +307,13 @@ func (m *manager) loadAlarms() (alarmConfig, error) {
 	var cfg alarmConfig
 	err := readJSON(m.alarmsPath(), &cfg)
 	if errors.Is(err, os.ErrNotExist) {
-		return alarmConfig{Rules: recommendedAlarms()}, nil
+		return alarmConfig{Rules: recommendedAlarms(), Version: alarmsVersion}, nil
+	}
+	if err == nil && cfg.Version < 1 {
+		if !slices.ContainsFunc(cfg.Rules, func(r alarmRule) bool { return r.ID == "disk-space" }) && len(cfg.Rules) < maxAlarms {
+			cfg.Rules = append(cfg.Rules, diskSpaceAlarm())
+		}
+		cfg.Version = alarmsVersion
 	}
 	return cfg, err
 }
@@ -306,7 +339,7 @@ func checkAlarm(in alarmRule) (alarmRule, error) {
 	a := in
 	metric, ok := alarmMetrics[a.Metric]
 	if !ok {
-		return a, fail(400, "Choose a metric: cpu, memory, connections, replicaLag, disk or longQuery.")
+		return a, fail(400, "Choose a metric: cpu, memory, connections, replicaLag, disk, longQuery or diskSpace.")
 	}
 	if metric.seconds {
 		if a.Threshold < 1 || a.Threshold > 86400 {
@@ -317,6 +350,9 @@ func checkAlarm(in alarmRule) (alarmRule, error) {
 	}
 	if a.Minutes < 1 || a.Minutes > maxAlarmMinutes {
 		return a, fail(400, "Average the metric over 1 to 1440 minutes (a day).")
+	}
+	if metric.disks {
+		a.Databases, a.Tags = nil, nil // it watches disks, every one
 	}
 	if a.Severity == "" {
 		a.Severity = "warning"
@@ -488,6 +524,7 @@ type alarmMark struct {
 	Severity  string    `json:"severity"`
 	Metric    string    `json:"metric"`
 	Threshold float64   `json:"threshold"`
+	Disk      string    `json:"disk,omitempty"` // for disk space: <server>/<disk ID> or <server>/system
 	flips     int       // evaluations in a row that disagree with Firing
 }
 
@@ -517,10 +554,13 @@ type firingAlarm struct {
 	Value     float64   `json:"value"`
 	Threshold float64   `json:"threshold"`
 	Since     time.Time `json:"since"`
+	// A disk space alarm's disk, <server>/<disk ID> or <server>/system;
+	// Database then names the disk and its server.
+	Disk string `json:"disk,omitempty"`
 }
 
 func (mk alarmMark) view() firingAlarm {
-	return firingAlarm{mk.Rule, mk.Database, mk.Metric, mk.Title, mk.Severity, mk.Value, mk.Threshold, mk.Since}
+	return firingAlarm{mk.Rule, mk.Database, mk.Metric, mk.Title, mk.Severity, mk.Value, mk.Threshold, mk.Since, mk.Disk}
 }
 
 // The alarms firing now, for one database or, with an empty project, for all.
@@ -651,10 +691,45 @@ func (m *manager) evaluateAlarms(ctx context.Context, now time.Time) {
 	}
 	var findings []finding
 	keep := make(map[string]bool)
+	readings := m.diskReadings()
 	m.alarms.mu.Lock()
 	for _, rule := range cfg.Rules {
 		metric, ok := alarmMetrics[rule.Metric]
 		if !ok || !rule.Enabled {
+			continue
+		}
+		if metric.disks {
+			for _, d := range readings {
+				key := markKey(rule.ID, "disk:"+d.Key)
+				mark, had := m.alarms.marks[key]
+				keep[key] = true
+				if !had {
+					mark = alarmMark{Rule: rule.ID, Project: "disk:" + d.Key, Disk: d.Key}
+				}
+				value := float64(d.Used) / float64(d.Size) * 100
+				mark.Database, mark.Value, mark.Title, mark.Severity, mark.Metric, mark.Threshold = d.Label, value, rule.title(), rule.Severity, rule.Metric, rule.Threshold
+				if breach := value > rule.Threshold; breach == mark.Firing {
+					mark.flips = 0
+				} else if mark.flips++; mark.flips >= alarmStateChange {
+					mark.Firing, mark.flips = breach, 0
+					if breach {
+						mark.Since = now
+						detail := diskAlarmDetail(d, value)
+						findings = append(findings, finding{
+							event{Name: d.Label, Kind: "disk", Action: "Alarm: " + rule.title(), Result: "failed", Detail: detail},
+							alert{Category: categoryAlarms, Severity: rule.Severity, Title: d.Label + ": " + rule.title(), Detail: detail, At: now},
+						})
+					} else {
+						detail := fmt.Sprintf("%s is %.0f%% full.", d.Label, value)
+						mark.Since = time.Time{}
+						findings = append(findings, finding{
+							event{Name: d.Label, Kind: "disk", Action: "Alarm resolved: " + rule.resolvedTitle(), Result: "completed", Detail: detail},
+							alert{Category: categoryAlarms, Severity: "resolved", Title: d.Label + ": " + rule.resolvedTitle(), Detail: detail, At: now},
+						})
+					}
+				}
+				m.alarms.marks[key] = mark
+			}
 			continue
 		}
 		for _, r := range records {

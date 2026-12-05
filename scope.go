@@ -304,6 +304,23 @@ func (x *reach) servers(list []serverView) {
 	}
 }
 
+func (x *reach) disks(v *serverDisks) {
+	if x == nil {
+		return
+	}
+	mine := func(names []string) []string {
+		return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return !x.database(name) })
+	}
+	if v.System != nil {
+		sys := *v.System
+		sys.Databases = mine(sys.Databases)
+		v.System = &sys
+	}
+	for i := range v.Disks {
+		v.Disks[i].Databases, v.Disks[i].Moving = mine(v.Disks[i].Databases), mine(v.Disks[i].Moving)
+	}
+}
+
 func (x *reach) patches(v *patchesView) {
 	if x == nil {
 		return

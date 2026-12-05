@@ -49,6 +49,10 @@ type instanceView struct {
 	// Weekly restore drills, and how the latest one went.
 	RestoreDrills bool         `json:"restoreDrills"`
 	LastDrill     *drillResult `json:"lastDrill,omitempty"`
+	// Where its data lives: the disk's name, and a move to another disk
+	// waiting for the maintenance window.
+	DiskName    string    `json:"diskName,omitempty"`
+	PendingDisk *diskMove `json:"pendingDisk,omitempty"`
 }
 
 func (m *manager) instances(ctx context.Context) ([]instanceView, error) {
@@ -96,6 +100,7 @@ func (m *manager) instances(ctx context.Context) ([]instanceView, error) {
 			v.MaintenanceWindow = defaultMaintenanceWindow
 		}
 		v.NextMaintenance = nextMaintenance(v.MaintenanceWindow, now)
+		v.DiskName, v.PendingDisk = m.diskName(r.Disk), m.pendingMove(r, v.NextMaintenance)
 		v.Build, v.Patch = r.Image, patches.info(r, now)
 		v.RestoreDrills = r.drills()
 		if d, ok := drills[r.Project]; ok {
@@ -184,6 +189,9 @@ func (m *manager) provisionAt(ctx context.Context, spec instanceSpec, from *back
 	if err := m.checkDiskRequest(ctx, spec.Server, spec.DiskGiB); err != nil {
 		return err // reject before reserving a name/port or touching an instance
 	}
+	if err := m.checkDiskChoice(spec.Server, spec.Disk); err != nil {
+		return err
+	}
 	physical := from != nil && from.Format == "physical"
 	if target != nil && (from == nil || !from.pitrBase()) {
 		return fail(400, "Only base backups, taken with point-in-time recovery on, restore to a time.")
@@ -228,10 +236,8 @@ func (m *manager) provisionAt(ctx context.Context, spec instanceSpec, from *back
 	finish := m.trackDetail(ctx, r.Name, action, detail)
 	defer func() { finish(err) }()
 	if physical {
-		if r.DiskGiB > 0 {
-			if err := m.attachDisk(ctx, r); err != nil {
-				return fail(502, "Restore did not finish: the disk could not be prepared. "+err.Error())
-			}
+		if err := m.prepareData(ctx, r); err != nil {
+			return fail(502, "Restore did not finish: the disk could not be prepared. "+err.Error())
 		}
 		if err := m.restorePhysical(ctx, &r, *from, target); err != nil {
 			return fail(502, "Restore did not finish. The new instance is marked incomplete; the backup is intact. "+err.Error())
@@ -302,8 +308,18 @@ func (m *manager) resizeDisk(ctx context.Context, name string, gib int) (err err
 	if err != nil {
 		return fail(503, "Cannot read database status: "+err.Error())
 	}
-	if state := states[r.Project]; state != "" && state != "stopped" {
-		return fail(409, "Stop the database before changing its disk limit.")
+	switch state := states[r.Project]; {
+	case state == "running" && gib > r.DiskGiB:
+		return m.growOnline(ctx, &r, gib, "Resize disk")
+	case state == "running":
+		return fail(409, "Stop the database before making its storage limit smaller. A larger limit applies while it runs.")
+	case state != "" && state != "stopped":
+		return fail(409, "Wait until the database is running or stopped.")
+	}
+	if gib > r.DiskGiB {
+		if err := m.checkGrowRoom(ctx, r, gib); err != nil {
+			return err
+		}
 	}
 	finish := m.track(ctx, name, "Resize disk")
 	defer func() { finish(err) }()
@@ -311,6 +327,9 @@ func (m *manager) resizeDisk(ctx context.Context, name string, gib int) (err err
 		return fail(502, "Disk resize did not finish. "+err.Error())
 	}
 	r.DiskGiB = gib
+	if r.AutoscaleMaxGiB > 0 && gib > r.AutoscaleMaxGiB {
+		r.AutoscaleMaxGiB = gib
+	}
 	return writeJSON(m.recordPath(name), r)
 }
 
@@ -339,12 +358,12 @@ func (m *manager) start(ctx context.Context, r *record) error {
 		if err := m.checkDiskRequest(ctx, r.Server, r.DiskGiB); err != nil {
 			return err
 		}
-		if err := m.checkExistingVolume(ctx, *r); err != nil {
-			return err
-		}
-		if err := m.attachDisk(ctx, *r); err != nil {
-			return err
-		}
+	}
+	if err := m.checkExistingVolume(ctx, *r); err != nil {
+		return err
+	}
+	if err := m.prepareData(ctx, *r); err != nil {
+		return err
 	}
 	if r.ReplicaOf != "" && r.SourceRoute == "" {
 		// Join the source's network before the server starts, so it connects at once.
@@ -480,19 +499,19 @@ func (m *manager) remove(ctx context.Context, name string, finalBackup bool) (er
 	}
 	finish := m.track(ctx, name, "Delete database")
 	defer func() { finish(err) }()
-	if r.DiskGiB > 0 {
-		err = m.checkExistingVolume(ctx, r)
-	}
+	err = m.checkExistingVolume(ctx, r)
 	if err == nil {
 		err = m.compose(ctx, r, nil, nil, "down", "--volumes", "--remove-orphans", "--timeout", "45")
 	}
 	if err != nil {
 		return fail(502, "Delete database failed: "+err.Error())
 	}
-	if r.DiskGiB > 0 {
-		if err := m.detachDisk(ctx, r); err != nil {
+	if err := m.purgeData(ctx, r); err != nil {
+		if r.Disk == "" {
 			return fail(502, "The database was removed, but its disk image is still attached. Retry deletion. "+err.Error())
 		}
+		// A disk that is gone must not keep a database from being deleted.
+		m.note(ctx, name, "Remove data from disk", "failed", "Its folder on the disk could not be removed: "+err.Error())
 	}
 	if r.ReplicaOf != "" {
 		m.forgetReplication(r)
@@ -546,6 +565,7 @@ type modification struct {
 	MaintenanceWindow   *string           `json:"maintenanceWindow"`
 	AutoPatch           *bool             `json:"autoPatch"`
 	RestoreDrills       *bool             `json:"restoreDrills"`
+	AutoscaleMaxGiB     *int              `json:"autoscaleMaxGiB"` // zero turns storage autoscaling off
 	ApplyImmediately    bool              `json:"applyImmediately"`
 }
 
@@ -636,6 +656,9 @@ func (m *manager) modify(ctx context.Context, name string, mod modification) (re
 		if off := false; !*mod.RestoreDrills {
 			next.RestoreDrills = &off
 		}
+	}
+	if mod.AutoscaleMaxGiB != nil {
+		next.AutoscaleMaxGiB = *mod.AutoscaleMaxGiB
 	}
 	if err := m.preparePrivate(&next.instanceSpec); err != nil {
 		return result, err

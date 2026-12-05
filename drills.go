@@ -116,7 +116,8 @@ func drillRecord(src *record, b backup) record {
 		Parameters: maps.Clone(b.Parameters)}, Password: randomHex(24), Created: time.Now().UTC(), Layout: currentLayout, drill: true}
 	d.Project = "openrds-drill-" + strings.ToLower(b.ID)
 	if src != nil {
-		d.Server, d.Project = src.Server, src.Project+"-drill"
+		// On the source's disk: an attached disk usually has the room.
+		d.Server, d.Project, d.Disk = src.Server, src.Project+"-drill", src.Disk
 		if b.Format != "physical" && compareVersions(src.version(), b.version()) > 0 {
 			d.Version = src.version() // newer versions read older dumps
 		}
@@ -184,12 +185,17 @@ func (m *manager) drill(ctx context.Context, name, backupID string, auto bool) (
 		return res, errDrillBusy
 	}
 	defer release()
-	if d.Server == "" {
-		// The restored data, on the disk that holds backups on most servers.
-		estimate := b.Bytes * 2
-		if b.Compression != "" || b.Format == "physical" {
-			estimate = b.Bytes * 4
+	estimate := b.Bytes * 2
+	if b.Compression != "" || b.Format == "physical" {
+		estimate = b.Bytes * 4
+	}
+	switch {
+	case d.Disk != "":
+		if free, ok := m.diskFree(ctx, d.Server, d.Disk); ok && free < estimate {
+			return res, fail(409, fmt.Sprintf("%s has %s free, and the restored data needs about %s.", m.diskName(d.Disk), sizeLabel(uint64(max(free, 0))), sizeLabel(uint64(estimate))))
 		}
+	case d.Server == "":
+		// The restored data, on the disk that holds backups on most servers.
 		if err := m.checkBackupSpace(estimate); err != nil {
 			return res, err
 		}
@@ -223,6 +229,9 @@ func (m *manager) drill(ctx context.Context, name, backupID string, auto bool) (
 	}()
 	defer m.dropDrill(context.WithoutCancel(ctx), d)
 
+	if err = m.prepareData(ctx, d); err != nil {
+		return res, fmt.Errorf("the disk for the drill is not ready: %w", err)
+	}
 	if b.Format == "physical" {
 		err = m.restorePhysical(ctx, &d, b, nil)
 	} else {
@@ -312,6 +321,8 @@ func (m *manager) dropDrill(ctx context.Context, d record) {
 	defer cancel()
 	if err := m.compose(ctx, d, nil, nil, "down", "--volumes", "--remove-orphans", "--timeout", "10"); err != nil {
 		log.Printf("removing the restore drill of %s: %v", d.Name, err)
+	} else if err := m.purgeData(ctx, d); err != nil {
+		log.Printf("removing the data of the restore drill of %s: %v", d.Name, err)
 	}
 	os.Remove(m.tlsPath(d.Project + ".crt"))
 	os.Remove(m.tlsPath(d.Project + ".key"))

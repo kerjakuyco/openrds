@@ -85,7 +85,7 @@ func (m *manager) volumeQuota(ctx context.Context, server string) quotaSupport {
 }
 
 func (m *manager) diskImagePath(ctx context.Context, r record) (string, error) {
-	project := r.diskKey()
+	project := r.imageKey()
 	if err := m.on(r).run(ctx, nil, nil, nil, "volume", "create", "--label", "io.openrds.disk-images=true", diskImageVolume); err != nil {
 		return "", err
 	}
@@ -100,17 +100,36 @@ func (m *manager) diskImagePath(ctx context.Context, r record) (string, error) {
 	return mountpoint + "/" + project + ".img", nil
 }
 
-func (m *manager) diskHelper(ctx context.Context, command string, r record, gib int) error {
-	image, err := m.diskImagePath(ctx, r)
+// Where a capped database's disk image is, and how the helper mounts its
+// folder: the disk-image volume on the system disk, or the images folder on
+// an attached disk.
+func (m *manager) diskImage(ctx context.Context, r record) (image, mount string, err error) {
+	if r.Disk != "" {
+		d, ok := m.disk(r.Disk)
+		if !ok {
+			return "", "", fmt.Errorf("disk %s of %s is not registered", r.Disk, r.Name)
+		}
+		return d.imagesPath() + "/" + r.imageKey() + ".img", "type=bind,src=" + d.imagesPath() + ",dst=/images", nil
+	}
+	image, err = m.diskImagePath(ctx, r)
+	return image, "type=volume,src=" + diskImageVolume + ",dst=/images", err
+}
+
+func (m *manager) diskHelper(ctx context.Context, command string, r record, gib int, mounts ...string) error {
+	image, mount, err := m.diskImage(ctx, r)
 	if err != nil {
 		return err
 	}
-	return m.on(r).run(ctx, nil, nil, nil, "run", "--rm", "--privileged", "--pid=host",
-		"--mount", "type=volume,src="+diskImageVolume+",dst=/images",
-		"--env", "OPENRDS_LINK="+r.diskKey(),
+	args := []string{"run", "--rm", "--privileged", "--pid=host", "--mount", mount}
+	for _, extra := range mounts {
+		args = append(args, "--mount", extra)
+	}
+	args = append(args,
+		"--env", "OPENRDS_LINK="+r.imageKey(),
 		"--env", "OPENRDS_BYTES="+quotaBytes(gib),
 		"--env", "OPENRDS_IMAGE="+image,
 		diskHelperImage(), command)
+	return m.on(r).run(ctx, nil, nil, nil, args...)
 }
 
 func (m *manager) attachDisk(ctx context.Context, r record) error {
@@ -130,11 +149,11 @@ func (m *manager) prepareDisks(ctx context.Context) {
 		return
 	}
 	for _, r := range records {
-		if r.DiskGiB == 0 || !sameServer(r.Server, localServer) {
+		if r.DiskGiB == 0 && r.Disk == "" || !sameServer(r.Server, localServer) {
 			continue // other servers' are attached when Docker there needs them
 		}
-		if err := m.attachDisk(ctx, r); err != nil {
-			log.Printf("disk limit for %s is not attached: %v", r.Name, err)
+		if err := m.prepareData(ctx, r); err != nil {
+			log.Printf("the data volume of %s is not ready: %v", r.Name, err)
 		}
 	}
 }
@@ -151,7 +170,7 @@ func (m *manager) failedMounts(ctx context.Context) []record {
 	}
 	var failed []record
 	for _, r := range records {
-		if r.DiskGiB == 0 || r.PendingRestore {
+		if r.DiskGiB == 0 && r.Disk == "" || r.PendingRestore || !m.diskUsable(r) {
 			continue
 		}
 		var out bytes.Buffer
@@ -213,8 +232,22 @@ func (m *manager) checkDiskRequest(ctx context.Context, server string, gib int) 
 }
 
 // Compose can reuse a pre-existing volume by name. Never adopt an uncapped,
-// differently sized, or unrelated volume for a capped instance.
+// differently placed or unrelated volume for a capped database or one on an
+// attached disk.
 func (m *manager) checkExistingVolume(ctx context.Context, r record) error {
+	var want string
+	switch {
+	case r.DiskGiB > 0:
+		want = "local|ext4|/dev/openrds/" + r.imageKey() + "|" + r.Project + "|data"
+	case r.Disk != "":
+		path, err := m.dataPath(r)
+		if err != nil {
+			return err
+		}
+		want = "local|none|" + path + "|" + r.Project + "|data"
+	default:
+		return nil
+	}
 	name := r.dataVolume()
 	var out bytes.Buffer
 	if err := m.on(r).run(ctx, nil, nil, &out, "volume", "ls", "--quiet", "--filter", "name=^"+name+"$"); err != nil {
@@ -228,8 +261,8 @@ func (m *manager) checkExistingVolume(ctx context.Context, r record) error {
 	if err := m.on(r).run(ctx, nil, nil, &out, "volume", "inspect", "--format", format, name); err != nil {
 		return err
 	}
-	if strings.TrimSpace(out.String()) != "local|ext4|/dev/openrds/"+r.diskKey()+"|"+r.Project+"|data" {
-		return fmt.Errorf("existing volume %s does not match this instance’s capped ext4 volume; it was left intact", name)
+	if strings.TrimSpace(out.String()) != want {
+		return fmt.Errorf("existing volume %s does not match this database’s data volume; it was left intact", name)
 	}
 	return nil
 }

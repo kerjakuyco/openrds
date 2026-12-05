@@ -349,6 +349,7 @@ func (e engineAPI) info(ctx context.Context) (serverInfo, error) {
 		ServerVersion   string
 		Architecture    string
 		OperatingSystem string
+		DockerRootDir   string
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", "http://docker/info", nil)
 	if err != nil {
@@ -365,7 +366,7 @@ func (e engineAPI) info(ctx context.Context) (serverInfo, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); err != nil {
 		return serverInfo{}, fmt.Errorf("reading docker info: %w", err)
 	}
-	return serverInfo{raw.Name, raw.NCPU, raw.MemTotal, raw.ServerVersion, raw.Architecture, raw.OperatingSystem}, nil
+	return serverInfo{Name: raw.Name, CPUs: raw.NCPU, MemoryBytes: raw.MemTotal, Version: raw.ServerVersion, Arch: raw.Architecture, OS: raw.OperatingSystem, Root: raw.DockerRootDir}, nil
 }
 
 func (e engineAPI) stats(ctx context.Context, id string) (rawStats, error) {

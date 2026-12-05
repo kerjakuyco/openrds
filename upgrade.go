@@ -14,23 +14,40 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 )
 
-// The data volume and disk-image key of the record's data generation.
-// Generation 0 keeps the names from before upgrades existed.
+// The data volume of the record's data generation, on its disk. Generation
+// 0 on the system disk keeps the name from before upgrades and disks existed.
 func (r record) dataVolume() string {
-	if r.DataGeneration == 0 {
-		return r.Project + "_data"
+	name := r.Project + "_data"
+	if r.DataGeneration > 0 {
+		name += strconv.Itoa(r.DataGeneration)
 	}
-	return fmt.Sprintf("%s_data%d", r.Project, r.DataGeneration)
+	if r.Disk != "" {
+		name += "_" + r.Disk
+	}
+	return name
 }
 
+// The key of the data generation: backups, archived WAL and binary logs
+// belong to it. A move to another disk copies the files, so it keeps the key.
 func (r record) diskKey() string {
 	if r.DataGeneration == 0 {
 		return r.Project
 	}
 	return fmt.Sprintf("%s-%d", r.Project, r.DataGeneration)
+}
+
+// The name of a capped database's disk image and of its loop device link:
+// the data generation's key, and on an attached disk the disk's ID as well,
+// so both copies can be attached while a move copies the data.
+func (r record) imageKey() string {
+	if r.Disk == "" {
+		return r.diskKey()
+	}
+	return r.diskKey() + "-" + r.Disk
 }
 
 // Keep clients out while the data is copied, so nothing written after the
@@ -65,15 +82,13 @@ psql -X -q -v ON_ERROR_STOP=1 -U openrds -d app -c "SELECT pg_reload_conf()"`
 	}
 }
 
-// Remove a data generation's volume, and its disk image when capped.
+// Remove a data generation's volume, and its disk image or its folder on an
+// attached disk.
 func (m *manager) dropData(ctx context.Context, r record) error {
 	if err := m.on(r).run(ctx, nil, nil, nil, "volume", "rm", "--force", r.dataVolume()); err != nil {
 		return err
 	}
-	if r.DiskGiB > 0 {
-		return m.detachDisk(ctx, r)
-	}
-	return nil
+	return m.purgeData(ctx, r)
 }
 
 func (m *manager) upgrade(ctx context.Context, name, version string) (err error) {
@@ -177,10 +192,8 @@ func (m *manager) upgrade(ctx context.Context, name, version string) (err error)
 		m.start(ctx, &r)
 		return fail(502, "The upgrade did not start: the database could not be stopped. "+err.Error())
 	}
-	if r.DiskGiB > 0 {
-		if err := m.attachDisk(ctx, staging); err != nil {
-			return rollback(err)
-		}
+	if err := m.prepareData(ctx, staging); err != nil {
+		return rollback(err)
 	}
 	if err := m.up(ctx, staging); err != nil {
 		return rollback(fmt.Errorf("the new version did not start: %w", err))

@@ -361,6 +361,9 @@ type replicaRequest struct {
 	CPUs      *float64 `json:"cpus"`
 	MemoryMiB *int     `json:"memoryMiB"`
 	DiskGiB   *int     `json:"diskGiB"`
+	// The disk of its server for its data: "" for the system disk. Without
+	// one, a replica on its source's server uses its source's disk.
+	Disk *string `json:"disk"`
 }
 
 // Create a read replica of source. The source stays available; it is held
@@ -415,6 +418,15 @@ func (m *manager) replicate(ctx context.Context, src record, req replicaRequest)
 		if spec.Server == localServer {
 			spec.Server = ""
 		}
+	}
+	switch {
+	case req.Disk != nil:
+		spec.Disk = *req.Disk
+	case sameServer(spec.Server, src.Server):
+		spec.Disk = src.Disk
+	}
+	if err := m.checkDiskChoice(spec.Server, spec.Disk); err != nil {
+		return r, err
 	}
 	address, route, err := m.replicaRoute(src, spec.Server)
 	if err != nil {
@@ -472,10 +484,8 @@ func (m *manager) replicate(ctx context.Context, src record, req replicaRequest)
 			return r, fail(502, fmt.Sprintf("The replica was not created: %s could not let in replication from its server. %s", src.Name, err))
 		}
 	}
-	if r.DiskGiB > 0 {
-		if err := m.attachDisk(ctx, r); err != nil {
-			return r, fail(502, "The replica was not created: its disk could not be prepared. "+err.Error())
-		}
+	if err := m.prepareData(ctx, r); err != nil {
+		return r, fail(502, "The replica was not created: its disk could not be prepared. "+err.Error())
 	}
 	switch r.Engine {
 	case "postgres":

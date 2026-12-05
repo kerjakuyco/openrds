@@ -1,0 +1,11 @@
+# Applied with an engine template when the database keeps its data on a disk
+# attached to the server. disk-helper makes the folder before Compose starts;
+# while the disk is not mounted the folder does not exist, so the database
+# does not start empty on the system disk.
+volumes:
+  data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${OPENRDS_DATA_PATH:?missing data path}

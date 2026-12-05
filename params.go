@@ -460,8 +460,8 @@ func (m *manager) writeOverride(r record, secrets, poolerSecrets string) (string
 		services["pooler"] = map[string]any{"labels": map[string]string{"io.openrds.secrets": poolerSecrets}}
 	}
 	doc := map[string]any{"services": services}
-	if r.DataGeneration > 0 {
-		doc["volumes"] = map[string]any{"data": map[string]any{"name": r.dataVolume()}}
+	if volume := r.dataVolume(); volume != r.Project+"_data" {
+		doc["volumes"] = map[string]any{"data": map[string]any{"name": volume}}
 	}
 	data, err := json.Marshal(doc)
 	if err != nil {

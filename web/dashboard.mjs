@@ -33,6 +33,8 @@ function bar(share) {
   return h("span", { class: `bar${s >= 0.9 ? " critical" : s >= 0.75 ? " warn" : ""}`, "aria-hidden": "true" }, fill);
 }
 
+const DISK_TROUBLE = { missing: "is not attached", unmounted: "is not mounted", conflict: "needs attention" };
+
 // Recommendations, most severe first, each with the place to fix it.
 function recommendations(dbs, now, host) {
   const out = [];
@@ -44,6 +46,17 @@ function recommendations(dbs, now, host) {
   }
   for (const s of (state.servers || []).filter(s => !s.reachable)) {
     add("critical", `${s.name} is unreachable`, `OpenRDS can’t manage, back up or monitor its ${plural(s.databases.length, "database")}.`, "#/servers", "Review");
+  }
+  // Server disks: one OpenRDS can't use, and any nearly full.
+  const several = (state.servers || []).length > 1;
+  for (const s of (state.servers || []).filter(s => s.reachable)) {
+    const on = (name) => several ? `${name} on ${s.name}` : name;
+    for (const d of (s.disks || []).filter(d => DISK_TROUBLE[d.state])) {
+      add("critical", `${on(d.name)} ${DISK_TROUBLE[d.state]}`, "Databases on it can’t start until it’s back.", `#/servers/${s.id}/disks`, "Review");
+    }
+    for (const d of [s.systemDisk && { ...s.systemDisk, name: "System disk" }, ...(s.disks || [])].filter(d => d?.state === "ready" && d.sizeBytes && d.freeBytes < d.sizeBytes / 10)) {
+      add("warn", `${on(d.name)} is almost full`, `${bytes(d.freeBytes)} free of ${bytes(d.sizeBytes)}. Grow it, or move databases to another disk.`, `#/servers/${s.id}/disks`, "Review");
+    }
   }
   for (const d of dbs.filter(d => needsAttention(d) && d.status !== "unreachable")) {
     add("critical", `${d.name} needs attention`, d.pendingRestore ? "Restore didn’t finish." : `Status: ${d.status}.`, `#/databases/${d.name}/logs`, "Open logs");

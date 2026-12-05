@@ -436,7 +436,8 @@ const SIGNATURE = {
   logs: () => "",
   configuration: d => JSON.stringify([d.version, d.pitr, d.replicaOf, d.replicas, d.status, d.busy, d.pendingRestore, d.cpus, d.memoryMiB, d.diskGiB, d.port, d.parameters, d.applied, d.deletionProtection,
     d.requireTLS, d.tlsReady, d.backupRetentionDays, d.backupWindow, d.backupIntervalHours, d.users, d.tags, state.me?.role,
-    d.build, d.patch, d.maintenanceWindow, d.autoPatch, (d.replicas || []).map(n => instance(n)?.patch?.available?.digest), d.restoreDrills, d.lastDrill, d.latestBackupAt]),
+    d.build, d.patch, d.maintenanceWindow, d.autoPatch, (d.replicas || []).map(n => instance(n)?.patch?.available?.digest), d.restoreDrills, d.lastDrill, d.latestBackupAt,
+    d.disk, d.diskName, d.pendingDisk, d.autoscaleMaxGiB, (serverOf(d)?.disks || []).map(x => [x.id, x.name, x.state])]),
   backups: d => JSON.stringify([d.busy, d.status, d.deletionProtection, d.backupRetentionDays, d.backupWindow, d.backupIntervalHours, d.latestBackupAt, d.nextBackupAt, d.pitr, d.recovery,
     d.restoreDrills, d.lastDrill]),
 };
@@ -448,7 +449,7 @@ function factsStrip(d) {
       can("operator") && !moveBlocker(d) ? h("button", { type: "button", class: "link-btn", onclick: () => moveDatabase(d) }, "Move") : null)) : null,
     fact("Endpoint", endpointChip(d)),
     fact("Size", sizeLabel(d)),
-    fact("Storage", d.diskGiB ? `${d.diskGiB} GiB` : "Uncapped"),
+    fact("Storage", `${d.diskGiB ? `${d.diskGiB} GiB` : "Uncapped"}${d.disk ? ` · ${d.diskName}` : ""}`),
     fact("Access", h("span", { class: "with-icon" }, icon(d.publicAccess ? "globe" : "lock"), d.publicAccess ? `Public :${d.publicPort}` : "Private", d.requireTLS ? " · TLS" : "")),
     fact("Backups", d.backupRetentionDays ? plural(d.backupRetentionDays, "day") : h("span", { class: "status warn" }, icon("alert"), "Off")),
     d.replicaOf ? fact("Source", h("a", { href: `#/databases/${d.replicaOf}` }, d.replicaOf))

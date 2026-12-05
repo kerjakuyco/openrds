@@ -84,6 +84,12 @@ type instanceSpec struct {
 	// Weekly restore drills in the maintenance window; nil means on, also
 	// for databases from before drills existed. See drills.go.
 	RestoreDrills *bool `json:"restoreDrills,omitempty"`
+	// The disk attached to its server that holds its data; empty for the
+	// system disk, where Docker keeps its volumes. See disks.go.
+	Disk string `json:"disk,omitempty"`
+	// Storage autoscaling: a capped database's limit grows by itself when it
+	// is nearly full, up to this many GiB. Zero is off. See autoscale.go.
+	AutoscaleMaxGiB int `json:"autoscaleMaxGiB,omitempty"`
 }
 
 // The container settings that change only when Compose recreates the database.
@@ -127,6 +133,9 @@ type record struct {
 	Layout  int            `json:"layout,omitempty"` // of the running container; see currentLayout
 	// Which data volume holds the data: an engine upgrade moves it to a new one.
 	DataGeneration int `json:"dataGeneration,omitempty"`
+	// A move to another disk of its server waiting for the maintenance
+	// window: the disk's ID, or "" for the system disk. See relocate.go.
+	PendingDisk *string `json:"pendingDisk,omitempty"`
 	// The build of the engine image it runs, pinned by digest, so a newer
 	// download of the same tag changes nothing until a patch is applied. Nil
 	// until known: such a database runs whatever its tag names.
@@ -179,11 +188,13 @@ type manager struct {
 	pitr        pitrState
 	replication replicationState
 	servers     serverState
-	moving      map[string]moveStep // moves running now, by database
-	sec         securityState       // console security settings; see policy.go
-	audit       *auditLog           // who did what; see audit.go
-	updates     updateState         // new versions and the update that runs; see update.go
-	updating    bool                // an update runs, so operations wait
+	moving      map[string]moveStep  // moves running now, by database
+	disks       diskState            // disks attached to the servers; see disks.go
+	autoscaled  map[string]time.Time // when each database's storage last grew by itself
+	sec         securityState        // console security settings; see policy.go
+	audit       *auditLog            // who did what; see audit.go
+	updates     updateState          // new versions and the update that runs; see update.go
+	updating    bool                 // an update runs, so operations wait
 }
 
 func openManager(dir, templates string, docker dockerRunner) (*manager, error) {
@@ -345,6 +356,12 @@ func checkSpec(s instanceSpec) error {
 		return err
 	}
 	if err := checkPITR(s); err != nil {
+		return err
+	}
+	if s.Disk != "" && !diskIDPattern.MatchString(s.Disk) {
+		return fail(400, "Choose one of the server’s disks from the Disks page.")
+	}
+	if err := checkAutoscale(s); err != nil {
 		return err
 	}
 	return checkParameters(s.Engine, s.MemoryMiB, s.Parameters)

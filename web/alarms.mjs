@@ -14,6 +14,7 @@ export const METRICS = [
   { key: "replicaLag", label: "Replica lag", unit: "s", what: "How far a read replica is behind its source. Only read replicas have it.", scope: "Read replicas", threshold: 60, minutes: 5 },
   { key: "disk", label: "Data volume", unit: "%", what: "Percent of its data volume in use, read every 5 minutes. Only databases with a disk size have it.", scope: "Databases with a disk size", threshold: 85, minutes: 5 },
   { key: "longQuery", label: "Long-running statement", unit: "s", what: "How long the longest running statement has run. PostgreSQL and MySQL have it.", scope: "PostgreSQL and MySQL", threshold: 1800, minutes: 1 },
+  { key: "diskSpace", label: "Disk space", unit: "%", what: "How full each server disk is: system disks and disks you added. Checked every 5 minutes.", scope: "", threshold: 85, minutes: 5, disks: true },
 ];
 const metricOf = (key) => METRICS.find(m => m.key === key) || { key, label: key, unit: "%", what: "", scope: "", threshold: 90, minutes: 10 };
 const SPANS = [1, 5, 10, 15, 30, 60, 120, 360, 720, 1440];
@@ -32,6 +33,7 @@ function scopeCell(a) {
   const parts = [...(a.databases || []).map(n => h("a", { class: "tag-chip", href: `#/databases/${n}` }, n)),
     ...Object.entries(a.tags || {}).map(([k, v]) => h("span", { class: "tag-chip" }, v ? `${k}: ${v}` : k))];
   const metric = metricOf(a.metric);
+  if (metric.disks) return h("span", null, "All server disks");
   return h("div", { class: "stack" },
     parts.length ? h("span", { class: "tag-chips" }, parts) : h("span", null, "All databases"),
     metric.scope ? h("small", null, metric.scope) : null);
@@ -39,7 +41,7 @@ function scopeCell(a) {
 
 function stateCell(a) {
   if (!a.enabled) return h("span", { class: "status neutral" }, icon("stopped"), "Off");
-  if (a.firing) return h("span", { class: `status ${alarmTone(a)}` }, icon("bell"), `Firing on ${plural(a.firing, "database")}`);
+  if (a.firing) return h("span", { class: `status ${alarmTone(a)}` }, icon("bell"), `Firing on ${plural(a.firing, metricOf(a.metric).disks ? "disk" : "database")}`);
   return h("span", { class: "status good" }, icon("ok"), "OK");
 }
 
@@ -81,6 +83,7 @@ function alarmForm(current) {
     input.addEventListener("change", () => { scope = value; show(); });
     return h("label", { class: "check inline", for: input.id }, input, h("span", null, label));
   });
+  const watch = h("fieldset", { class: "scope-choice" }, h("legend", { class: "field-label" }, "Watch"), h("div", { class: "row" }, radios));
   const tags = h("input", { type: "text", spellcheck: "false", autocomplete: "off", placeholder: "env=prod, team=shop",
     value: Object.entries(current?.tags || {}).map(([k, v]) => `${k}=${v}`).join(", ") });
   const tagsField = field("Tags", tags, { hint: "Databases with all of these tags. Separate them with commas." });
@@ -95,8 +98,10 @@ function alarmForm(current) {
   const show = () => {
     about.textContent = metricOf(metric.value).what;
     threshold.set(metric.value);
-    tagsField.hidden = scope !== "tags";
-    picker.hidden = scope !== "databases";
+    const disks = Boolean(metricOf(metric.value).disks);
+    watch.hidden = disks;
+    tagsField.hidden = disks || scope !== "tags";
+    picker.hidden = disks || scope !== "databases";
   };
   // A new alarm starts from the metric's usual threshold and span.
   metric.addEventListener("change", () => {
@@ -114,7 +119,7 @@ function alarmForm(current) {
       threshold,
       field("Averaged over", minutes, { hint: "Short spikes don’t fire it." })),
     field("Severity", severity, { hint: "Critical alerts show in red." }),
-    h("fieldset", { class: "scope-choice" }, h("legend", { class: "field-label" }, "Watch"), h("div", { class: "row" }, radios)),
+    watch,
     tagsField, picker,
     h("label", { class: "check", for: enabled.id }, enabled, h("span", null, h("strong", null, "On"), h("small", null, "Turn it off to keep the alarm without it firing."))));
   const read = () => {
@@ -126,6 +131,7 @@ function alarmForm(current) {
       }
       if (!Object.keys(parsed).length) throw new Error("Enter at least one tag, such as env=prod.");
     }
+    if (metricOf(metric.value).disks) return { metric: metric.value, threshold: threshold.read(), minutes: Number(minutes.value), severity: severity.value, enabled: enabled.checked, databases: [], tags: {} };
     const chosen = scope === "databases" ? boxes.map(b => b.querySelector("input")).filter(i => i.checked).map(i => i.value) : [];
     if (scope === "databases" && !chosen.length) throw new Error("Choose at least one database.");
     return { metric: metric.value, threshold: threshold.read(), minutes: Number(minutes.value), severity: severity.value, enabled: enabled.checked, databases: chosen, tags: parsed };
@@ -173,7 +179,7 @@ export function alarmsView() {
   const body = h("div", { class: "stack-gap" }, panel("Alarms", {}, empty("bell", "Loading…", "")));
   const el = h("div", null,
     h("div", { class: "page-head" }, h("div", null, h("h1", null, "Alarms"),
-      h("p", { class: "muted" }, "Get told when a database runs hot. An alarm fires when a metric’s average stays above its threshold, and resolves when it falls back."))),
+      h("p", { class: "muted" }, "Get told when a database runs hot or a disk fills up. An alarm fires when a metric’s average stays above its threshold, and resolves when it falls back."))),
     body);
   let seq = 0, shown = "";
 
@@ -202,7 +208,7 @@ export function alarmsView() {
     }, "small") : null;
     const firing = v.firing.length ? panel("Firing now", { counter: v.firing.length, description: "Each resolves on its own once the metric falls back." },
       dataTable({ caption: "Alarms firing now", rows: v.firing, columns: [
-        { key: "database", label: "Database", value: f => h("a", { href: `#/databases/${f.database}/monitoring` }, h("strong", null, f.database)) },
+        { key: "database", label: "Database or disk", value: f => h("a", { href: f.disk ? `#/servers/${f.disk.split("/")[0]}/disks` : `#/databases/${f.database}/monitoring` }, h("strong", null, f.database)) },
         { key: "title", label: "Alarm", cls: "wrap", value: f => h("span", { class: `status ${alarmTone(f)}` }, icon("bell"), f.title) },
         { key: "value", label: "Average", value: f => alarmValue(f) },
         { key: "since", label: "Since", value: f => h("span", { title: when(f.since) }, ago(f.since)) },

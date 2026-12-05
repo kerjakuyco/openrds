@@ -1,10 +1,12 @@
 // Change one setting at a time, right where it is shown. Changes that need a
 // restart ask whether to apply now or at the next restart.
-import { h, icon, btn, api, toast, modal, panel, alertBox, mib, plural, bytes, scheduleLabel, maintenanceLabel, isLive, nextId, sizeLabel } from "./lib.mjs";
+import { h, icon, btn, api, toast, modal, panel, alertBox, mib, plural, bytes, scheduleLabel, maintenanceLabel, isLive, nextId, sizeLabel, when } from "./lib.mjs";
 import { state, engine, sync, can, track, instance } from "./store.mjs";
 import { SIZES, RETENTION, LENGTHS, parseWindow, formatWindow, hhmm, field, choiceCards, select, sizeName, parameterEditor, frequencyField, maintenanceFields } from "./forms.mjs";
 import { buildName, builtOn, patchIntro, patchPhrase, patchReady, patchWhen, replicasFirst } from "./patches.mjs";
 import { drillSummary, testRestore } from "./drills.mjs";
+import { diskOptions, roomiest, diskValue, diskLabel, diskPicker } from "./disks.mjs";
+import { serverOf } from "./servers.mjs";
 
 // The engines that restore to any second: PostgreSQL replays WAL, MySQL its binary logs.
 export const PITR_ENGINES = ["postgres", "mysql"];
@@ -177,16 +179,107 @@ export function editParameters(d) {
 
 function resizeStorage(d) {
   const input = h("input", { type: "number", min: "1", max: "65536", step: "1", value: String(d.diskGiB) });
+  const live = isLive(d);
   modal({
     title: "Resize data volume", kicker: d.name, confirm: "Resize",
-    body: [field("Size (GiB)", input, { hint: "Shrinking needs room for the data." })],
+    body: [field("Size (GiB)", input, { hint: live ? "Bigger works right away. To make it smaller, stop it first." : "Smaller needs room for the data." })],
     run: async () => {
       const gib = Number(input.value);
       if (!Number.isInteger(gib) || gib < 1) throw new Error("Enter a whole number of GiB.");
       if (gib === d.diskGiB) unchanged();
+      if (live && gib < d.diskGiB) throw new Error("Stop the database before making its limit smaller.");
       track(`Resize ${d.name}`, api(`instances/${d.name}/disk`, { method: "POST", body: { diskGiB: gib } }), { success: `${d.name} now has a ${gib} GiB data volume.` });
     },
   });
+}
+
+// Storage autoscaling: the limit grows by itself when the data nearly fills
+// it, up to a maximum, while the database runs.
+function editAutoscale(d) {
+  const on = h("input", { type: "checkbox", class: "switch", role: "switch", checked: d.autoscaleMaxGiB > 0, id: nextId("autoscale") });
+  const max = h("input", { type: "number", min: String(d.diskGiB), max: "65536", step: "1", value: String(d.autoscaleMaxGiB || Math.max(d.diskGiB * 2, d.diskGiB + 10)) });
+  const maxField = field("Maximum limit (GiB)", max, { hint: `Now ${d.diskGiB} GiB. It never grows past the maximum.` });
+  const toggle = () => { maxField.hidden = !on.checked; };
+  on.addEventListener("change", toggle);
+  toggle();
+  modal({
+    title: "Storage autoscaling", kicker: d.name, confirm: "Save",
+    body: [h("label", { class: "check", for: on.id }, on, h("span", null, h("strong", null, "Grow the limit when 90% full"), h("small", null, "While it runs. No restart."))),
+      maxField],
+    run: async () => {
+      const value = on.checked ? Number(max.value) : 0;
+      if (on.checked && (!Number.isInteger(value) || value < d.diskGiB || value > 65536)) throw new Error(`Choose a whole number from ${d.diskGiB} to 65536.`);
+      if (value === (d.autoscaleMaxGiB || 0)) unchanged();
+      await api(`instances/${d.name}/modify`, { method: "POST", body: { autoscaleMaxGiB: value } });
+      toast(value ? `The limit can now grow to ${value} GiB.` : "Storage autoscaling is off.", "success");
+      await sync();
+    },
+  });
+}
+
+function autoscaleText(d) {
+  if (!d.autoscaleMaxGiB) return "Off";
+  return d.autoscaleMaxGiB > d.diskGiB ? `Up to ${d.autoscaleMaxGiB} GiB` : `At its ${d.autoscaleMaxGiB} GiB maximum`;
+}
+
+// Move the data to another disk of the server, now or in the maintenance
+// window. It stops while the files copy, then starts from there.
+function moveStorage(d) {
+  const options = diskOptions(serverOf(d), { except: d.disk || "system" });
+  let target = roomiest(options);
+  const cards = choiceCards("move-disk", options, target, (v) => { target = v; }, { label: "Move to", cls: "cols-2" });
+  const id = nextId("when");
+  const now = h("input", { type: "radio", name: id, value: "now", checked: true, id: `${id}-now` });
+  const later = h("input", { type: "radio", name: id, value: "later", id: `${id}-later` });
+  const size = h("small", { role: "status" });
+  if (isLive(d)) {
+    size.textContent = "Measuring its data…";
+    api(`instances/${d.name}/storage`).then(r => { size.textContent = `About ${bytes(r.usedBytes)} to copy. It’s offline while it copies.`; }, () => { size.textContent = "It’s offline while its data copies."; });
+  } else size.textContent = "It stays stopped while its data copies.";
+  modal({
+    title: "Move to another disk", kicker: d.name, confirm: "Move", wide: true,
+    body: [
+      h("p", { class: "field-label" }, `From ${d.disk ? d.diskName : "the system disk"} to`), cards,
+      h("fieldset", { class: "apply-choice" }, h("legend", null, "When"),
+        h("label", { class: "check", for: now.id }, now, h("span", null, h("strong", null, "Now"), size)),
+        h("label", { class: "check", for: later.id }, later, h("span", null, h("strong", null, "In the maintenance window"), h("small", null, maintenanceLabel(d.maintenanceWindow))))),
+      h("ul", { class: "plain-list" },
+        h("li", null, h("strong", null, "Same endpoint. "), "Port, passwords and settings stay."),
+        h("li", null, h("strong", null, "Backups carry on. "), "So does point-in-time recovery."),
+        h("li", null, h("strong", null, "Safe to try. "), "If anything fails, it goes back to where it was.")),
+    ],
+    run: async () => {
+      const choice = options.find(o => o.value === target);
+      if (!choice || choice.disabled) throw new Error("Choose a disk that is ready.");
+      const body = { disk: diskValue(target), when: later.checked ? "maintenance" : "now" };
+      if (body.when === "maintenance") {
+        await api(`instances/${d.name}/relocate`, { method: "POST", body });
+        toast(`${d.name} moves to ${choice.title} in its next maintenance window.`, "success");
+        await sync();
+        return;
+      }
+      track(`Move ${d.name} to ${choice.title}`, api(`instances/${d.name}/relocate`, { method: "POST", body }), { success: `${d.name} now keeps its data on ${choice.title}.` });
+    },
+  });
+}
+
+async function cancelMove(d) {
+  try {
+    await api(`instances/${d.name}/relocate`, { method: "DELETE" });
+    toast("The move is cancelled.", "success");
+  } catch (err) { toast(err.message, "error"); }
+  await sync();
+}
+
+function locationRow(d, row, change) {
+  const server = serverOf(d);
+  if (!d.disk && !server?.disks?.length) return null;
+  const pending = d.pendingDisk;
+  const movable = ["running", "stopped"].includes(d.status) && diskOptions(server, { except: d.disk || "system" }).some(o => !o.disabled);
+  return row("Storage location", "The disk that keeps its data.",
+    h("span", { class: "stack" }, h("span", null, d.disk ? d.diskName : "System disk"),
+      pending ? h("small", { class: "patch-note" }, icon("clock"), h("span", null, `Moves to ${diskLabel(pending.name)} on ${when(pending.at)}`)) : null),
+    pending ? change("Cancel move", cancelMove) : change("Move", moveStorage, !movable));
 }
 
 // On/off settings save as soon as they are switched.
@@ -262,18 +355,22 @@ export function restoreToTime(d) {
   let free = d.port + 100;
   while (used.has(free)) free++;
   const port = h("input", { type: "number", min: "1024", max: "65535", value: String(free), class: "num" });
+  const disk = diskPicker();
+  disk.show(serverOf(d), d.disk || "system");
   modal({
     title: "Restore to point in time", kicker: d.name, confirm: "Restore", wide: true,
     body: [
       h("p", { class: "muted" }, `Creates a new database as ${d.name} was at that second. ${d.name} keeps running.`),
       field("Restore to (UTC)", at, { hint: `Any second from ${utc(w.earliest)} to ${utc(w.latest)}.` }),
       h("div", { class: "form-grid" }, field("New DB identifier", name), field("Host port", port)),
+      disk.el,
       h("p", { class: "muted" }, `Same size, parameters and TLS as the source, with a new owner password. Database users ${d.engine === "mysql" ? "aren’t copied" : "are turned off"}.`),
     ],
     run: async () => {
       if (!at.value) throw new Error("Choose the time to restore to.");
       const targetTime = new Date(`${at.value.length === 16 ? `${at.value}:00` : at.value}Z`).toISOString();
       const spec = { name: name.value.trim(), port: Number(port.value), targetTime };
+      if (disk.value() !== undefined) spec.disk = disk.value();
       track(`Restore ${d.name} to ${utc(targetTime)}`, api(`instances/${d.name}/restore-to-time`, { method: "POST", body: spec }),
         { success: `${spec.name} is ready, as ${d.name} was at ${utc(targetTime)}.`, onDone: (err) => { if (!err) location.hash = `#/databases/${spec.name}`; } });
     },
@@ -367,8 +464,10 @@ export function settingsPanel(d) {
     group("Capacity",
       row("Instance size", "CPU and memory limits.", sizeLabel(d), change("Change", editSize)),
       row("Host port", "Private to this server.", h("code", null, String(d.port)), change("Change", editPort)),
-      row("Storage", d.diskGiB ? "Resize while stopped." : "No size limit.", h("span", { class: "row tight" }, d.diskGiB ? `${d.diskGiB} GiB limit` : "Uncapped", ...storageUsage(d)),
-        d.diskGiB ? change("Resize", resizeStorage, !stopped) : null)),
+      row("Storage", d.diskGiB ? "Grow anytime. Shrink when stopped." : "No size limit.", h("span", { class: "row tight" }, d.diskGiB ? `${d.diskGiB} GiB limit` : "Uncapped", ...storageUsage(d)),
+        d.diskGiB ? change("Resize", resizeStorage, !stopped && d.status !== "running") : null),
+      d.diskGiB ? row("Storage autoscaling", "Grows the limit when 90% full.", autoscaleText(d), change("Change", editAutoscale)) : null,
+      locationRow(d, row, change)),
     group("Backups and maintenance",
       row("Automated backups", "On a schedule, in a quiet window.", d.backupRetentionDays ? `${plural(d.backupRetentionDays, "day")} · ${scheduleLabel(d.backupWindow, d.backupIntervalHours)}` : h("span", { class: "status warn" }, icon("alert"), "Off"),
         change("Change", editBackups)),

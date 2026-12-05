@@ -114,6 +114,7 @@ func TestCappedInstanceDoesNotReuseOrDeleteMismatchedVolume(t *testing.T) {
 
 func TestResizeUpdatesOnlyAfterTheFilesystemChanges(t *testing.T) {
 	var project, state, resized string
+	var grown bool
 	m := testManager(t, func(_ context.Context, env []string, _ io.Reader, out io.Writer, args ...string) error {
 		switch args[0] {
 		case "compose":
@@ -130,9 +131,16 @@ func TestResizeUpdatesOnlyAfterTheFilesystemChanges(t *testing.T) {
 			}
 			return nil
 		case "run":
+			if slices.Contains(args, "grow-image") {
+				if !slices.Contains(args, "OPENRDS_BYTES=3221225472") || !slices.Contains(args, "type=volume,src="+project+"_data,dst=/data") {
+					t.Fatalf("online growth did not request 3 GiB with the data volume mounted: %v", args)
+				}
+				grown = true
+				return nil
+			}
 			if slices.Contains(args, "resize") {
-				if !slices.Contains(args, "--env") || !slices.Contains(args, "OPENRDS_BYTES=3221225472") {
-					t.Fatalf("resize did not request 3 GiB: %v", args)
+				if !slices.Contains(args, "--env") || !slices.Contains(args, "OPENRDS_BYTES=2147483648") {
+					t.Fatalf("resize did not request 2 GiB: %v", args)
 				}
 				resized = "called"
 				return errors.New("data does not fit")
@@ -150,15 +158,22 @@ func TestResizeUpdatesOnlyAfterTheFilesystemChanges(t *testing.T) {
 		t.Fatal("same size should be a no-op:", err)
 	}
 	state = "running"
-	if err := m.resizeDisk(t.Context(), "orders", 3); err == nil || resized != "" {
-		t.Fatal("running database accepted a resize")
+	if err := m.resizeDisk(t.Context(), "orders", 1); err == nil || resized != "" || grown {
+		t.Fatal("running database accepted a smaller limit")
+	}
+	// A larger limit applies while it runs, without the offline resize.
+	if err := m.resizeDisk(t.Context(), "orders", 3); err != nil || !grown || resized != "" {
+		t.Fatalf("running database did not grow online: %v", err)
+	}
+	if r, err := m.record("orders"); err != nil || r.DiskGiB != 3 {
+		t.Fatalf("online growth did not store the limit: %+v %v", r, err)
 	}
 	state = "stopped"
-	if err := m.resizeDisk(t.Context(), "orders", 3); err == nil || resized != "called" {
+	if err := m.resizeDisk(t.Context(), "orders", 2); err == nil || resized != "called" {
 		t.Fatal("failed resize reported success")
 	}
 	r, err := m.record("orders")
-	if err != nil || r.DiskGiB != 2 {
+	if err != nil || r.DiskGiB != 3 {
 		t.Fatalf("failed resize changed the stored limit: %+v %v", r, err)
 	}
 	if err := m.resizeDisk(t.Context(), "plain", 2); err == nil {

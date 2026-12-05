@@ -3,6 +3,7 @@ import { h, icon, btn, api, modal, panel, alertBox, dataTable, emptyLine, keyVal
 import { state, instance, track, can } from "./store.mjs";
 import { SIZES, field, select } from "./forms.mjs";
 import { servers, multiServer, serverOf } from "./servers.mjs";
+import { diskPicker } from "./disks.mjs";
 
 // How a copy on another server reaches d, or why it can't, in a few words.
 export function routeTo(d, serverId) {
@@ -52,10 +53,13 @@ export function createReplica(d) {
   const used = new Set(all.flatMap(x => [x.port, x.publicPort, x.pooler?.port]).filter(Boolean));
   const where = select(servers().filter(s => s.reachable || s.local).map(s => [s.id, `${s.name}${s.id === (d.server || "local") ? ` · with ${d.name}` : ""}`]), d.server || "local");
   const routeNote = h("p", { class: "hint" });
+  const disk = diskPicker();
   const showRoute = () => {
     const r = routeTo(d, where.value);
     routeNote.className = r.error ? "hint warn-text" : "hint";
     routeNote.textContent = r.error || (r.route ? `Follows over the ${r.label.toLowerCase()} (${r.detail}). Only that server gets in.` : "Follows over the server’s own Docker network.");
+    const same = where.value === (d.server || "local");
+    disk.show(servers().find(s => s.id === where.value), same ? d.disk || "system" : null);
   };
   where.addEventListener("change", showRoute);
   showRoute();
@@ -76,6 +80,7 @@ export function createReplica(d) {
       h("div", { class: "form-grid" }, field("Replica DB identifier", name), field("Host port", port)),
       multiServer() ? h("div", null, field("Server", where, { hint: "On another server, it keeps a copy if this one is lost." }), routeNote) : null,
       field("Instance size", size, { hint: d.engine === "valkey" ? "Valkey keeps all data in memory: match the source." : "Smaller is fine for light reads." }),
+      disk.el,
       h("ul", { class: "plain-list" },
         h("li", null, h("strong", null, "Same users. "), `Users and passwords come from ${d.name}.`),
         h("li", null, h("strong", null, "Same settings. "), `${d.diskGiB ? `${d.diskGiB} GiB storage, ` : ""}parameters and TLS as on ${d.name}.`),
@@ -92,6 +97,7 @@ export function createReplica(d) {
         const z = SIZES.find(x => x.value === size.value);
         Object.assign(body, { cpus: z.cpus, memoryMiB: z.memoryMiB });
       }
+      if (disk.value() !== undefined) body.disk = disk.value();
       track(`Create read replica ${body.name}`, api(`instances/${d.name}/replicas`, { method: "POST", body }),
         { success: `${body.name} is replicating from ${d.name}.`, onDone: (err) => { if (!err) location.hash = `#/databases/${body.name}`; } });
     },

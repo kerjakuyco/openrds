@@ -276,7 +276,7 @@ func TestAlarmsAPI(t *testing.T) {
 		}
 		return v
 	}
-	if v := read(viewer); len(v.Rules) != 6 || v.MissingRecommended != 0 || v.Notified || v.Rules[0].Title != "CPU above 90%" {
+	if v := read(viewer); len(v.Rules) != 7 || v.MissingRecommended != 0 || v.Notified || v.Rules[0].Title != "CPU above 90%" {
 		t.Fatalf("viewers see the alarms: %+v", v)
 	}
 	if code, _ := viewer.do("POST", "/api/alarms", `{"metric":"cpu","threshold":80,"minutes":5}`); code != 403 {
@@ -310,14 +310,14 @@ func TestAlarmsAPI(t *testing.T) {
 	if code, _ := admin.do("DELETE", "/api/alarms/cpu", ""); code != 204 {
 		t.Fatal("delete")
 	}
-	if v := read(admin); len(v.Rules) != 6 || v.MissingRecommended != 1 {
+	if v := read(admin); len(v.Rules) != 7 || v.MissingRecommended != 1 {
 		t.Fatalf("after deleting a recommended alarm: %+v", v)
 	}
 	code, body = admin.do("POST", "/api/alarms/recommended", "")
 	if !strings.Contains(body, `"missingRecommended":0`) || code != 200 {
 		t.Fatalf("restore: %d %s", code, body)
 	}
-	if v := read(admin); len(v.Rules) != 7 || v.Rules[6].ID != "cpu" {
+	if v := read(admin); len(v.Rules) != 8 || v.Rules[7].ID != "cpu" {
 		t.Fatalf("restored: %+v", v.Rules)
 	}
 	items, _ := ws.m.readActivity()

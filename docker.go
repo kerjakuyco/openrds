@@ -173,7 +173,14 @@ func (m *manager) compose(ctx context.Context, r record, in io.Reader, out io.Wr
 	}
 	if r.DiskGiB > 0 {
 		base = append(base, "--file", filepath.Join(m.templates, "volume-quota.yaml"))
-		env = append(env, "OPENRDS_DISK_LINK="+r.diskKey())
+		env = append(env, "OPENRDS_DISK_LINK="+r.imageKey())
+	} else if r.Disk != "" {
+		path, err := m.dataPath(r)
+		if err != nil {
+			return err
+		}
+		base = append(base, "--file", filepath.Join(m.templates, "volume-bind.yaml"))
+		env = append(env, "OPENRDS_DATA_PATH="+path)
 	}
 	if r.PITR && r.Engine == "postgres" {
 		base = append(base, "--file", filepath.Join(m.templates, "pitr.yaml"))
@@ -330,7 +337,9 @@ func (m *manager) statesFor(ctx context.Context, label string) (map[string]strin
 		}
 		state := fields[1]
 		switch {
-		case state == "exited":
+		// Created and never started counts as stopped: a stopped database
+		// moved to another disk has a new container that has not run yet.
+		case state == "exited" || state == "created":
 			state = "stopped"
 		case state == "running" && strings.Contains(fields[2], "(unhealthy)"):
 			state = "unhealthy"

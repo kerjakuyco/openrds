@@ -9,7 +9,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.revision=${OPENRDS_
 FROM alpine:3.22 AS disk-helper
 # The label lets an update clear away old builds nothing uses.
 LABEL org.opencontainers.image.source="https://github.com/kerjakuyco/openrds"
-RUN apk add --no-cache util-linux e2fsprogs e2fsprogs-extra
+RUN apk add --no-cache util-linux e2fsprogs e2fsprogs-extra xfsprogs xfsprogs-extra rsync
 # Set the mode explicitly: archives and Windows checkouts can drop the executable bit.
 COPY --chmod=0755 disk-helper.sh /usr/local/bin/disk-helper
 ENTRYPOINT ["/usr/local/bin/disk-helper"]

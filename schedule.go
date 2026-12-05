@@ -246,6 +246,11 @@ func (m *manager) maintain(ctx context.Context) {
 		for _, name := range m.dueDrills(now) {
 			go m.automatedDrill(ctx, name)
 		}
+		for _, name := range m.dueRelocations(now) {
+			go m.automatedRelocation(ctx, name)
+		}
+		m.autoscaleStorage(ctx, now)
+		go m.watchDisks(ctx)
 		if due := m.claimPatchCheck(now, false); due != nil {
 			go m.runPatchCheck(ctx, due)
 		}

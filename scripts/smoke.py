@@ -577,6 +577,62 @@ def exercise_alarms(quotas):
     print("alarms: recommended set on; memory and long statement alarms fired and resolved on a real database", flush=True)
 
 
+def status_of(path, method="GET", body=None):
+    try:
+        api(path, method, body)
+    except RuntimeError as err:
+        assert isinstance(err.__cause__, urllib.error.HTTPError), err
+        return err.__cause__.code
+    return 200
+
+
+def exercise_disks(quotas):
+    """Disks, without adding any: the server's system disk is listed and a
+    device that isn't there is refused; a capped database grows its limit
+    while it runs, has storage autoscaling, and refuses moves that can't be."""
+    view = api("servers/local/disks?fresh=1")
+    assert not view.get("problem"), view
+    system = view["system"]
+    assert system["sizeBytes"] > 0 and 0 < system["freeBytes"] <= system["sizeBytes"], system
+    assert view["disks"] == [] and isinstance(view["found"], list), view
+    assert status_of("servers/local/disks", "POST", {"device": "/dev/openrds-none", "name": "smoke", "mode": "format"}) == 404
+    assert status_of("servers/local/disks", "POST", {"device": "/dev/openrds-none", "name": "", "mode": "format"}) == 400
+    assert status_of("servers/nope/disks") == 404
+    assert status_of("disks/dnone/grow", "POST") == 404
+    assert any(r["id"] == "disk-space" and r["metric"] == "diskSpace" for r in api("alarms")["rules"])
+    name = "disks-" + secrets.token_hex(4)
+    assert status_of("instances", "POST", {"name": name, "engine": "valkey", "port": free_port(), "disk": "dnone"}) == 400
+    spec = {"name": name, "engine": "valkey", "port": free_port(), "memoryMiB": 128}
+    if quotas:
+        spec.update(diskGiB=1, autoscaleMaxGiB=3)
+    api("instances", "POST", spec)
+    try:
+        def database():
+            return next(d for d in api("instances") if d["name"] == name)
+        d = database()
+        assert not d.get("disk") and not d.get("diskName") and not d.get("pendingDisk"), d
+        assert name in api("servers/local/disks")["system"]["databases"]
+        assert status_of(f"instances/{name}/relocate", "POST", {"disk": "dnone"}) == 400
+        assert status_of(f"instances/{name}/relocate", "POST", {"disk": ""}) == 400  # it is there already
+        assert status_of(f"instances/{name}/relocate", "POST", {"disk": "", "when": "later"}) == 400
+        assert status_of(f"instances/{name}/relocate", "DELETE") == 404  # no move is waiting
+        if quotas:
+            assert d["autoscaleMaxGiB"] == 3, d
+            api(f"instances/{name}/disk", "POST", {"diskGiB": 2})  # a larger limit, while it runs
+            d = database()
+            assert d["diskGiB"] == 2 and d["status"] == "running", d
+            assert status_of(f"instances/{name}/disk", "POST", {"diskGiB": 1}) == 409  # smaller needs it stopped
+            assert status_of(f"instances/{name}/modify", "POST", {"autoscaleMaxGiB": 1}) == 400  # below the limit
+            api(f"instances/{name}/modify", "POST", {"autoscaleMaxGiB": 0})
+            assert not database().get("autoscaleMaxGiB")
+        else:
+            assert status_of(f"instances/{name}/modify", "POST", {"autoscaleMaxGiB": 5}) == 400  # needs a limit
+    finally:
+        api(f"instances/{name}", "DELETE")
+    print("disks: system disk listed, unknown devices and disks refused, a limit grown while running, storage autoscaling set and turned off" if quotas
+          else "disks: system disk listed, unknown devices and disks refused", flush=True)
+
+
 def image_id(ref):
     found = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", ref], capture_output=True, text=True)
     return found.stdout.strip() if found.returncode == 0 else ""
@@ -1205,6 +1261,7 @@ if __name__ == "__main__":
         exercise_security(database_engine)
     exercise_pooler()
     exercise_alarms(quota == "supported")
+    exercise_disks(quota == "supported")
     for database_engine in ("postgres", "mysql", "valkey"):
         exercise_replicas(database_engine)
     for database_engine in ("postgres", "mysql", "valkey"):

@@ -744,7 +744,11 @@ func (m *manager) restoreToTime(ctx context.Context, name string, req restoreToT
 	}
 	spec := instanceSpec{Name: req.Name, Engine: src.Engine, Version: src.version(), Server: src.Server, Port: req.Port, CPUs: src.CPUs, MemoryMiB: src.MemoryMiB,
 		DiskGiB: src.DiskGiB, Parameters: src.Parameters, RequireTLS: src.RequireTLS, BackupRetentionDays: src.BackupRetentionDays, BackupWindow: src.BackupWindow,
-		BackupIntervalHours: src.BackupIntervalHours, Tags: src.Tags, MaintenanceWindow: src.MaintenanceWindow, AutoPatch: src.AutoPatch, RestoreDrills: src.RestoreDrills}
+		BackupIntervalHours: src.BackupIntervalHours, Tags: src.Tags, MaintenanceWindow: src.MaintenanceWindow, AutoPatch: src.AutoPatch, RestoreDrills: src.RestoreDrills,
+		Disk: src.Disk, AutoscaleMaxGiB: src.AutoscaleMaxGiB}
+	if req.Disk != nil {
+		spec.Disk = *req.Disk
+	}
 	target := req.TargetTime.UTC()
 	return m.provisionAt(ctx, spec, &b, &target)
 }
@@ -753,6 +757,7 @@ type restoreToTimeRequest struct {
 	Name       string    `json:"name"`
 	Port       int       `json:"port"`
 	TargetTime time.Time `json:"targetTime"`
+	Disk       *string   `json:"disk"` // the source's disk unless given; "" for the system disk
 }
 
 func pitrRoutes(add func(string, int, endpoint), m *manager) {

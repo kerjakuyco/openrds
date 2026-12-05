@@ -3,6 +3,7 @@
 import { h, icon, engineLogo, btn, api, alertBox, setAlert, mib, nextId, windowLabel, scheduleLabel, maintenanceLabel, plural, bytes, keyValues, isLive, modal, toast, help } from "./lib.mjs";
 import { state, loadEngines, engine, instance, track, sync, go } from "./store.mjs";
 import { servers, multiServer, roomOf } from "./servers.mjs";
+import { diskOptions, roomiest, diskValue } from "./disks.mjs";
 import { scoped, scopeText, reaches } from "./scope.mjs";
 
 const SIZES = [
@@ -363,6 +364,43 @@ function databaseForm({ mode, eng, initial, source }) {
     disk.addEventListener("input", () => { v.diskGiB = Number(disk.value) || 0; fields.disk.setError(""); changed(); });
     fields.disk = field("Data volume limit (GiB)", disk, { optional: true, explain: "Stops one database from filling the disk.", hint: " " });
     fields.disk.step = 2;
+    // Where its data lives: the system disk, or a disk added on the server's
+    // Disks page. Hidden while the server has only its system disk.
+    const location = h("div", { class: "field" });
+    let shownFor;
+    const showLocations = () => {
+      const s = serverInfo();
+      if (s?.id === shownFor) return;
+      shownFor = s?.id;
+      const options = diskOptions(s);
+      if (!options.some(o => o.value === v.location && !o.disabled)) v.location = roomiest(options);
+      v.locationName = options.find(o => o.value === v.location)?.title || "";
+      location.hidden = options.length < 2;
+      location.replaceChildren(h("p", { class: "field-label" }, "Storage location"),
+        choiceCards("location", options, v.location, (id) => { v.location = id; v.locationName = options.find(o => o.value === id)?.title || ""; changed(); }, { label: "Storage location", cls: "cols-3" }),
+        h("p", { class: "hint" }, "Add more disks on the server’s Disks page. You can move it later."));
+    };
+    showLocations();
+    changes.add(showLocations);
+    // Storage autoscaling, for a capped volume.
+    const autoscale = h("input", { type: "checkbox", class: "switch", role: "switch", checked: Boolean(v.autoscaleMaxGiB), id: nextId("autoscale") });
+    const autoscaleMax = h("input", { type: "number", min: "1", max: "65536", step: "1", value: v.autoscaleMaxGiB || "", placeholder: "GiB" });
+    fields.autoscale = field("Maximum limit (GiB)", autoscaleMax, { hint: "It never grows past this." });
+    fields.autoscale.step = 2;
+    v.autoscale = Boolean(v.autoscaleMaxGiB);
+    const autoscaleBox = h("div", { class: "stack-gap-sm" },
+      h("label", { class: "check", for: autoscale.id }, autoscale, h("span", null, h("strong", null, "Storage autoscaling"), h("small", null, "Grow the limit when 90% full. No restart."))),
+      fields.autoscale);
+    const showAutoscale = () => { autoscaleBox.hidden = !v.diskGiB; fields.autoscale.hidden = !v.autoscale; };
+    autoscale.addEventListener("change", () => {
+      v.autoscale = autoscale.checked;
+      if (v.autoscale && !autoscaleMax.value) autoscaleMax.value = String(Math.max(v.diskGiB * 2, v.diskGiB + 10));
+      v.autoscaleMaxGiB = Number(autoscaleMax.value) || 0;
+      fields.autoscale.setError(""); changed();
+    });
+    autoscaleMax.addEventListener("input", () => { v.autoscaleMaxGiB = Number(autoscaleMax.value) || 0; fields.autoscale.setError(""); changed(); });
+    changes.add(showAutoscale);
+    showAutoscale();
     const quotaChip = h("p", { class: "row" });
     const hint = fields.disk.querySelector(".hint");
     const showQuota = () => {
@@ -373,10 +411,10 @@ function databaseForm({ mode, eng, initial, source }) {
     };
     showQuota();
     changes.add(showQuota);
-    add(2, "Storage", null, quotaChip, fields.disk);
+    add(2, "Storage", null, location, quotaChip, fields.disk, autoscaleBox);
   } else {
     add(2, "Storage", null, keyValues([["Data volume limit", v.diskGiB ? `${v.diskGiB} GiB` : "Uncapped"]]),
-      h("p", { class: "muted" }, v.diskGiB ? "Resize it on the Settings tab while stopped." : "To add a limit, restore a snapshot into a new database."));
+      h("p", { class: "muted" }, v.diskGiB ? "Change it on the Settings tab, also while it runs." : "To add a limit, restore a snapshot into a new database."));
   }
 
   // Connectivity
@@ -470,6 +508,8 @@ function databaseForm({ mode, eng, initial, source }) {
       backupRetentionDays: v.retention, backupWindow: v.window, backupIntervalHours: v.interval || 24, deletionProtection: v.protection, requireTLS: Boolean(v.tls),
       maintenanceWindow: v.maintenance, autoPatch: Boolean(v.autoPatch), restoreDrills: Boolean(v.restoreDrills), tags: tags.value(), parameters: params.value(),
       ...(mode !== "modify" && v.server && v.server !== "local" ? { server: v.server } : {}),
+      ...(mode !== "modify" && diskValue(v.location) ? { disk: diskValue(v.location) } : {}),
+      ...(mode !== "modify" && v.diskGiB && v.autoscale ? { autoscaleMaxGiB: v.autoscaleMaxGiB || 0 } : {}),
     };
   }
 
@@ -490,6 +530,9 @@ function databaseForm({ mode, eng, initial, source }) {
     if (spec.cpus && (spec.cpus < 0.1 || spec.cpus > 1024)) flag(fields.cpus, "Use at least 0.1, or leave empty.");
     if (spec.memoryMiB && spec.memoryMiB < eng.minMemoryMiB) flag(fields.memory, `${eng.title} needs at least ${eng.minMemoryMiB} MiB.`);
     if (fields.disk && spec.diskGiB && (!Number.isInteger(spec.diskGiB) || spec.diskGiB < 1 || spec.diskGiB > 65536)) flag(fields.disk, "Use a whole number from 1 to 65536, or leave empty.");
+    if (fields.autoscale && spec.diskGiB && v.autoscale && (!Number.isInteger(spec.autoscaleMaxGiB) || spec.autoscaleMaxGiB < spec.diskGiB || spec.autoscaleMaxGiB > 65536)) {
+      flag(fields.autoscale, `Use a whole number from ${spec.diskGiB}, the limit, to 65536.`);
+    }
     return errors;
   }
 
@@ -519,7 +562,7 @@ function databaseForm({ mode, eng, initial, source }) {
       [1, "Engine", `${eng.title} ${spec.version || ""}`],
       mode !== "modify" && [1, "Identifier", spec.name || "—"],
       [2, "Size", spec.cpus || spec.memoryMiB ? `${spec.cpus ? `${spec.cpus} vCPU` : "Shared CPU"} · ${spec.memoryMiB ? mib(spec.memoryMiB) : "shared memory"}` : "Shared host"],
-      [2, "Storage", spec.diskGiB ? `${spec.diskGiB} GiB limit` : "Uncapped"],
+      [2, "Storage", `${spec.diskGiB ? `${spec.diskGiB} GiB limit${spec.autoscaleMaxGiB ? `, grows to ${spec.autoscaleMaxGiB} GiB` : ""}` : "Uncapped"}${mode !== "modify" && diskOptions(serverInfo()).length > 1 ? ` · ${v.locationName}` : ""}`],
       multiServer() && [2, "Server", serverInfo()?.name || "This server"],
       [3, "Endpoint", `127.0.0.1:${spec.port || "—"}`],
       [3, "Encryption", spec.requireTLS ? "TLS required" : eng.key === "valkey" ? "Plain text" : "TLS available"],

@@ -49,6 +49,7 @@ func (m *manager) noteMove(name, to string, step int) {
 type moveRequest struct {
 	Server string `json:"server"`
 	Port   int    `json:"port"` // the database's own when empty and free there
+	Disk   string `json:"disk"` // a disk of the target server; its system disk when empty
 }
 
 // The temporary replica's name, unique and within the 40 characters.
@@ -59,7 +60,7 @@ func moveName(name string) string {
 // What the database becomes on the target server: its own settings, the
 // target's ports, and private access only where the target has a private
 // address.
-func (m *manager) movedSpec(all []record, d record, target string, port int) (instanceSpec, error) {
+func (m *manager) movedSpec(all []record, d record, target string, port int, disk string) (instanceSpec, error) {
 	s := d.instanceSpec
 	from, _ := m.server(d.Server)
 	to, _ := m.server(target)
@@ -73,6 +74,7 @@ func (m *manager) movedSpec(all []record, d record, target string, port int) (in
 	if to.PrivateAddress == "" {
 		s.PrivateAccess = false
 	}
+	s.Disk = disk // a disk of the target server, or its system disk
 	others := make([]record, 0, len(all))
 	for _, r := range all {
 		if r.Name != d.Name {
@@ -140,7 +142,10 @@ func (m *manager) move(ctx context.Context, name string, req moveRequest) (err e
 	if port == 0 {
 		port = d.Port
 	}
-	spec, err := m.movedSpec(all, d, target, port)
+	if err := m.checkDiskChoice(target, req.Disk); err != nil {
+		return err
+	}
+	spec, err := m.movedSpec(all, d, target, port, req.Disk)
 	if err != nil {
 		return err
 	}
@@ -151,7 +156,7 @@ func (m *manager) move(ctx context.Context, name string, req moveRequest) (err e
 
 	// 1. A replica on the target server, caught up.
 	temp := moveName(d.Name)
-	rep, err := m.replicate(ctx, d, replicaRequest{Name: temp, Port: port, Server: serverOrLocal(target)})
+	rep, err := m.replicate(ctx, d, replicaRequest{Name: temp, Port: port, Server: serverOrLocal(target), Disk: &req.Disk})
 	discard := func(cause error) error {
 		var p *problem
 		if err := m.remove(context.WithoutCancel(ctx), temp, false); err != nil && !(errors.As(err, &p) && p.status == 404) {
@@ -227,9 +232,7 @@ func serverOrLocal(server string) string {
 func (m *manager) moveBack(ctx context.Context, d, moved record, cause error) error {
 	ctx = context.WithoutCancel(ctx)
 	m.compose(ctx, moved, nil, nil, "down", "--volumes", "--remove-orphans", "--timeout", "45")
-	if moved.DiskGiB > 0 {
-		m.detachDisk(ctx, moved)
-	}
+	m.purgeData(ctx, moved)
 	m.forgetTLS(moved)
 	os.Remove(m.overridePath(moved))
 	if err := writeJSON(m.recordPath(d.Name), d); err != nil {
@@ -249,10 +252,8 @@ func (m *manager) dropCopy(ctx context.Context, d record) error {
 	if err := m.compose(ctx, d, nil, nil, "down", "--volumes", "--remove-orphans", "--timeout", "45"); err != nil {
 		return err
 	}
-	if d.DiskGiB > 0 {
-		if err := m.detachDisk(ctx, d); err != nil {
-			return err
-		}
+	if err := m.purgeData(ctx, d); err != nil {
+		return err
 	}
 	m.on(d).run(ctx, nil, nil, nil, "volume", "rm", "--force", d.Project+"_archive")
 	m.history.forget(d.Project)

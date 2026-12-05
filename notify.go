@@ -40,7 +40,7 @@ const (
 	categoryHealth      = "health"      // a database is unhealthy, crashed, ran out of memory, stopped, or recovered
 	categoryAlarms      = "alarms"      // a metric alarm fires or resolves
 	categoryFailures    = "failures"    // an operation such as a backup, restore or copy failed
-	categoryDisk        = "disk"        // free space for backups runs low, or recovers
+	categoryDisk        = "disk"        // free space for backups or a database runs low, or recovers
 	categoryMaintenance = "maintenance" // an engine patch is ready, or was applied in a maintenance window
 	categorySecurity    = "security"    // sign-ins locked, new administrators, security settings changed
 )
