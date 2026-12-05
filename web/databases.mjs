@@ -1,7 +1,7 @@
 // The database inventory: one dense table with live load, replicas under
 // their source, and a preview beside it, so most questions are answered
 // without leaving the list. Select a row to preview it; open it for details.
-import { h, icon, btn, menu, status, empty, isRunning, isLive, needsAttention, percent, bytes, sizeLabel, plural, ago, when, copyText, toast, api, chip, pager } from "./lib.mjs";
+import { h, icon, engineLogo, btn, menu, status, empty, isRunning, isLive, needsAttention, percent, bytes, sizeLabel, plural, ago, when, copyText, toast, api, chip, pager } from "./lib.mjs";
 import { state, subscribe, instance, can, go } from "./store.mjs";
 import { databaseActions, start, confirmReboot } from "./actions.mjs";
 import { sparkline } from "./charts.mjs";
@@ -21,8 +21,7 @@ const STATUS_FILTERS = {
   busy: { label: "In progress", test: d => d.busy },
 };
 
-const BADGE = { postgres: "PG", mysql: "My", valkey: "Vk" };
-export const engineBadge = (d, cls = "") => h("span", { class: `engine-badge ${d.engine} ${cls}`.trim(), "aria-hidden": "true" }, BADGE[d.engine]);
+export const engineBadge = (d, cls = "") => engineLogo(d.engine, cls);
 
 // Open the inventory with one status filter applied, such as from a dashboard tile.
 export function showDatabases(status = "") {

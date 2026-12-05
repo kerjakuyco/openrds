@@ -92,7 +92,7 @@ export function accountView({ onIdentity }) {
           toast(`Welcome, ${id.name}.`, "success");
           onIdentity(id);
           location.hash = "#/getting-started";
-        }) : panel("Accounts", {}, h("p", { class: "muted" }, "Accounts already exist. Sign out and sign in with one."), h("a", { class: "btn", href: "#/users" }, "Open Users")));
+        }) : panel("Accounts", {}, h("p", { class: "muted" }, "Accounts already exist. Sign out and sign in with one."), h("a", { class: "btn", href: "#/settings/users" }, "Open Users")));
       return;
     }
     const name = h("input", { type: "text", id: nextId("n"), value: me.name, autocomplete: "name", maxlength: "64" });

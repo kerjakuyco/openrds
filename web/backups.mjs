@@ -1,12 +1,11 @@
 // Snapshots and automated backups: the recovery library.
-import { h, icon, api, modal, dataTable, empty, panel, bytes, when, ago, plural, scheduleLabel, toast, btn, menu, isLive, query, serverPager, ensureConfirmed } from "./lib.mjs";
+import { h, icon, engineLogo, api, modal, dataTable, empty, panel, bytes, when, ago, plural, scheduleLabel, toast, btn, menu, isLive, query, serverPager, ensureConfirmed } from "./lib.mjs";
 import { state, subscribe, sync, instance, engine, can } from "./store.mjs";
 import { markDownloaded } from "./start.mjs";
 import { editBackups } from "./settings.mjs";
 import { storageCell } from "./storage.mjs";
 
 const kindLabel = (b) => b.final ? "Final snapshot" : b.format === "physical" || b.binlogFile ? "Base backup" : b.kind === "automated" ? "Automated" : "Manual";
-const BADGE = { postgres: "PG", mysql: "My", valkey: "Vk" };
 
 function confirmDeleteBackup(b) {
   modal({
@@ -77,7 +76,7 @@ function scheduleRow(d, stored) {
   }
   return h("div", { class: "sched-row" },
     h("div", { class: "sched-db" },
-      h("span", { class: `engine-badge ${d.engine}`, "aria-hidden": "true" }, BADGE[d.engine]),
+      engineLogo(d.engine),
       h("span", { class: "stack" }, h("a", { href: `#/databases/${d.name}/backups` }, h("strong", null, d.name)), h("small", null, d.engineLabel))),
     h("div", { class: "sched-plan" }, on
       ? [h("strong", null, scheduleLabel(d.backupWindow, d.backupIntervalHours)), h("small", null, `Kept ${plural(d.backupRetentionDays, "day")} · ${plural(stored, "backup")} stored`)]

@@ -2,18 +2,17 @@
 // Opened from the sidebar or with Ctrl/Cmd K.
 import { h, icon, nextId, statusOf } from "./lib.mjs";
 import { state, can } from "./store.mjs";
+import { settingsSections, settingsHref } from "./settings-hub.mjs";
 
 const PAGES = [
   ["Dashboard", "#/", "overview"],
   ["Databases", "#/databases", "db"],
-  ["Servers", "#/servers", "host"],
-  ["Events", "#/events", "bell"],
   ["Backups", "#/backups", "archive"],
   ["Snapshots", "#/backups/snapshots", "camera"],
   ["Backup schedules", "#/backups/schedules", "history"],
-  ["Backup storage", "#/backup-storage", "cloud"],
+  ["Servers", "#/servers", "host"],
+  ["Events", "#/events", "bell"],
   ["Getting started", "#/getting-started", "spark"],
-  ["Account settings", "#/account", "key"],
 ];
 
 function entries() {
@@ -21,15 +20,11 @@ function entries() {
   if (can("operator")) list.push({ group: "Actions", label: "Create database", hint: "New PostgreSQL, MySQL or Valkey", href: "#/databases/new", icon: "plus" });
   if (can("admin")) list.push({ group: "Actions", label: "Add a server", hint: "Run databases on another machine", href: "#/servers", icon: "plus", open: "add-server" });
   for (const [label, href, symbol] of PAGES) list.push({ group: "Pages", label, href, icon: symbol });
-  if (can("admin")) {
-    list.push({ group: "Pages", label: "Users", href: "#/users", icon: "users" }, { group: "Pages", label: "Notifications", href: "#/notifications", icon: "alert" },
-      { group: "Pages", label: "Security", href: "#/security", icon: "shield", keywords: "password session allowlist idle timeout" },
-      { group: "Pages", label: "Audit log", href: "#/audit", icon: "list", keywords: "sign-in history who export" });
-  }
+  for (const s of settingsSections()) list.push({ group: "Settings", label: s.label, href: settingsHref(s.key), icon: s.icon, keywords: `settings ${s.keywords}` });
   for (const d of [...(state.instances || [])].sort((a, b) => a.name.localeCompare(b.name))) {
     const st = statusOf(d);
     list.push({ group: "Databases", label: d.name, hint: `${d.engineLabel} · ${st.label}${(state.servers || []).length > 1 ? ` · ${d.serverName}` : ""}`,
-      href: `#/databases/${d.name}`, icon: "db", tone: st.tone, keywords: `${d.engine} ${d.serverName || ""} ${d.port}` });
+      href: `#/databases/${d.name}`, engine: d.engine, tone: st.tone, keywords: `${d.engine} ${d.serverName || ""} ${d.port}` });
   }
   for (const s of state.servers || []) {
     list.push({ group: "Servers", label: s.name, hint: `${s.reachable ? "Online" : "Offline"} · ${s.databases.length} database${s.databases.length === 1 ? "" : "s"}`,
@@ -76,7 +71,7 @@ export function openPalette() {
       const items = [];
       if (e.group !== group && !words.length) { group = e.group; items.push(h("li", { class: "palette-group", role: "presentation" }, group)); }
       const option = h("li", { id: `${listID}-${i}`, role: "option", class: "palette-item", "aria-selected": String(i === active) },
-        h("span", { class: `palette-icon${e.tone ? ` ${e.tone}` : ""}` }, icon(e.icon)),
+        h("span", { class: `palette-icon${e.engine ? ` engine-badge ${e.engine}` : ""}${e.tone ? ` ${e.tone}` : ""}` }, e.engine ? icon(`engine-${e.engine}`, "logo") : icon(e.icon)),
         h("span", { class: "palette-text" }, h("strong", null, e.label), e.hint ? h("small", null, e.hint) : null),
         i === active ? h("kbd", null, "Enter") : null);
       option.addEventListener("click", () => go(e));

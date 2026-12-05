@@ -1,15 +1,15 @@
 // The landing page: a guided start for a new server, then how everything is
 // doing and the one thing to do next.
-import { h, icon, panel, empty, status, statusOf, bytes, mib, plural, ago, isLive, isRunning, needsAttention, percent } from "./lib.mjs";
+import { h, icon, engineLogo, panel, empty, status, statusOf, bytes, mib, plural, ago, isLive, isRunning, needsAttention, percent } from "./lib.mjs";
 import { state, subscribe, can, go } from "./store.mjs";
 import { cpuShare } from "./databases.mjs";
 import { preferEngine } from "./forms.mjs";
 
 const CARDS = 6;
 const ENGINES = [
-  ["postgres", "PG", "PostgreSQL", "Powerful SQL with JSON."],
-  ["mysql", "My", "MySQL", "The popular SQL database."],
-  ["valkey", "Vk", "Valkey", "Fast cache and key-value store."],
+  ["postgres", "PostgreSQL", "Powerful SQL with JSON."],
+  ["mysql", "MySQL", "The popular SQL database."],
+  ["valkey", "Valkey", "Fast cache and key-value store."],
 ];
 
 function greeting(me) {
@@ -63,9 +63,10 @@ function recommendations(dbs, now, host) {
   const older = dbs.filter(d => isRunning(d) && !d.tlsReady);
   if (older.length) add("info", `${plural(older.length, "database")} ${older.length === 1 ? "needs" : "need"} a reboot`, `To turn on TLS and users: ${older.slice(0, 4).map(d => d.name).join(", ")}${older.length > 4 ? "…" : ""}.`,
     `#/databases/${older[0].name}/connectivity`, "Review");
-  if (dbs.length && state.storage && !state.storage.enabled) add("info", "Backups are only on this server", "Copy them to S3-compatible storage.", "#/backup-storage", "Set up");
-  if (dbs.length && can("admin") && host && !host.notificationChannels) add("info", "No one gets alerts", "Send problems to Slack, Telegram or email.", "#/notifications", "Set up");
-  if (state.storage?.failed) add("warn", `${plural(state.storage.failed, "backup")} not copied to storage`, state.storage.lastError || "Copies failed.", "#/backup-storage", "Review");
+  if (dbs.length && state.storage && !state.storage.enabled) add("info", "Backups are only on this server", "Copy them to S3-compatible storage.", "#/settings/backup-storage", "Set up");
+  if (dbs.length && can("admin") && host && !host.notificationChannels) add("info", "No one gets alerts", "Send problems to Slack, Telegram or email.", "#/settings/notifications", "Set up");
+  if (can("admin") && host?.update?.behind && !host.update.running) add("info", "A new version of OpenRDS is out", `${plural(host.update.behind, "change")} since yours.`, "#/settings/updates", "Review");
+  if (state.storage?.failed) add("warn", `${plural(state.storage.failed, "backup")} not copied to storage`, state.storage.lastError || "Copies failed.", "#/settings/backup-storage", "Review");
   const uncapped = dbs.filter(d => isLive(d) && !d.memoryMiB);
   if (uncapped.length) add("info", `${plural(uncapped.length, "database")} without a memory limit`, "One could slow the others.", uncapped.length === 1 ? `#/databases/${uncapped[0].name}/modify` : "#/databases", "Review");
   return out;
@@ -78,7 +79,7 @@ function databaseCard(d, host) {
   const memLimit = d.memoryMiB ? d.memoryMiB * 1048576 : host?.memoryBytes;
   return h("article", { class: "db-card" },
     h("div", { class: "db-card-head" },
-      h("span", { class: `engine-badge ${d.engine}`, "aria-hidden": "true" }, { postgres: "PG", mysql: "My", valkey: "Vk" }[d.engine]),
+      engineLogo(d.engine),
       h("span", { class: "stack" }, h("a", { class: "open-link", href: `#/databases/${d.name}` }, h("strong", null, d.name)), h("small", null, d.engineLabel)),
       status(d)),
     running ? h("div", { class: "usage" },
@@ -97,9 +98,9 @@ function firstRun() {
   return h("div", { class: "first-run" },
     h("section", { class: "panel first-pick", "aria-labelledby": "first-title" },
       h("div", { class: "first-head" }, h("h2", { id: "first-title" }, "Create your first database"), h("p", { class: "muted" }, "Pick an engine. It’s ready in about a minute.")),
-      h("div", { class: "engine-picks" }, ENGINES.map(([key, badge, title, text]) =>
+      h("div", { class: "engine-picks" }, ENGINES.map(([key, title, text]) =>
         h("button", { type: "button", class: "engine-pick", onclick: () => pick(key) },
-          h("span", { class: `engine-badge ${key}`, "aria-hidden": "true" }, badge),
+          engineLogo(key),
           h("span", { class: "stack" }, h("strong", null, title), h("small", null, text)),
           icon("arrow"))))),
     h("ol", { class: "how-it-works", "aria-label": "How it works" },
@@ -150,7 +151,7 @@ export function dashboardView() {
         row("db", "Databases", `${up} of ${dbs.length} running`, "#/databases"),
         row("camera", "Snapshots", snapshots ? `${snapshots.count.toLocaleString()} · ${bytes(snapshots.bytes)}` : "—", "#/backups/snapshots"),
         row("history", "Automated backups", `${scheduled} of ${dbs.length} on`, "#/backups/schedules"),
-        row("cloud", "Backup storage", state.storage?.enabled ? `${state.storage.copied} copied` : "Off", "#/backup-storage"),
+        row("cloud", "Backup storage", state.storage?.enabled ? `${state.storage.copied} copied` : "Off", "#/settings/backup-storage"),
         (state.servers || []).length > 1 ? row("host", "Servers", `${state.servers.filter(s => s.reachable).length} of ${state.servers.length} reachable`, "#/servers") : null),
       (state.servers || []).length > 1 ? h("div", { class: "cap" }, state.servers.filter(s => s.info).map(s =>
         line(`${s.name} memory`, `${bytes(s.allocatedMemoryMiB * 1048576)} of ${bytes(s.info.memoryBytes)}`, s.allocatedMemoryMiB * 1048576 / s.info.memoryBytes)))

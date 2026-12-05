@@ -276,10 +276,16 @@ async function run() {
     await jump.getByRole("option", { name: new RegExp(name) }).waitFor();
     await page.keyboard.press("Enter");
     await page.waitForURL(new RegExp(`#/databases/${name}$`));
-    // Sidebar groups fold.
-    await page.locator("nav#nav").getByRole("button", { name: "Settings" }).click();
-    assert.equal(await page.locator('nav#nav [data-nav="storage"]').isVisible(), false, "a folded group hides its pages");
-    await page.locator("nav#nav").getByRole("button", { name: "Settings" }).click();
+    // Settings is one sidebar link; its sections have their own menu, and old addresses still work.
+    await page.locator('nav#nav [data-nav="settings"]').click();
+    await page.waitForURL(/#\/settings\/backup-storage$/);
+    const settingsMenu = page.getByRole("navigation", { name: "Settings" });
+    for (const section of ["Backup storage", "Notifications", "Users", "Security", "Audit log", "Updates", "Account"]) {
+      await settingsMenu.getByRole("link", { name: section, exact: true }).waitFor();
+    }
+    assert.equal(await page.locator('nav#nav [data-nav="settings"]').getAttribute("aria-current"), "page");
+    await page.goto(`${base}/#/audit`);
+    await page.waitForURL(/#\/settings\/audit$/);
 
     // Servers: the console's own, and how to add another.
     await page.locator('nav#nav [data-nav="servers"]').click();
@@ -308,14 +314,15 @@ async function run() {
     await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
 
     // Backup storage: providers fill in their usual settings.
-    await page.locator('nav#nav [data-nav="storage"]').click();
+    await page.locator('nav#nav [data-nav="settings"]').click();
+    await settingsMenu.getByRole("link", { name: "Backup storage", exact: true }).click();
     await page.getByRole("heading", { name: "Connect storage" }).waitFor();
     await page.getByText("Cloudflare R2", { exact: true }).click();
     assert.equal(await page.getByLabel("Region", { exact: true }).inputValue(), "auto");
     assert.ok((await page.getByLabel("Endpoint URL").inputValue()).includes("r2.cloudflarestorage.com"));
 
     // Notifications: a channel whose test message cannot arrive is not saved.
-    await page.locator('nav#nav [data-nav="notifications"]').click();
+    await settingsMenu.getByRole("link", { name: "Notifications", exact: true }).click();
     await page.getByRole("heading", { name: "Notifications", level: 1 }).waitFor();
     await page.getByRole("button", { name: "Add channel" }).first().click();
     const channel = page.getByRole("dialog");
@@ -328,7 +335,7 @@ async function run() {
     await page.getByText("No channels yet").waitFor();
 
     // Security settings save each panel; the audit log records the change and checks out.
-    await page.locator('nav#nav [data-nav="security"]').click();
+    await settingsMenu.getByRole("link", { name: "Security", exact: true }).click();
     await page.getByRole("heading", { name: "Security", level: 1 }).waitFor();
     const sessionRules = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Sessions", exact: true }) });
     const idle = sessionRules.getByLabel("Sign out when idle for", { exact: true });
@@ -337,13 +344,20 @@ async function run() {
     await sessionRules.getByText("Saved.").waitFor();
     await idle.selectOption("0");
     await sessionRules.getByRole("button", { name: "Save" }).click();
-    await page.locator('nav#nav [data-nav="audit"]').click();
+    await settingsMenu.getByRole("link", { name: "Audit log", exact: true }).click();
     await page.getByRole("heading", { name: "Audit log", level: 1 }).waitFor();
     await page.getByRole("cell", { name: /Change security settings/ }).first().waitFor();
     await page.getByRole("button", { name: "Check integrity" }).click();
     await page.getByRole("dialog").getByRole("heading", { name: "The log is intact" }).waitFor();
     await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
-    await page.goto(`${base}/#/account`);
+    // Updates show the version this install was built from, and check by themselves.
+    await settingsMenu.getByRole("link", { name: "Updates", exact: true }).click();
+    await page.getByRole("heading", { name: "Updates", level: 1 }).waitFor();
+    const thisVersion = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "This version" }) });
+    await thisVersion.getByText(/^[0-9a-f]{7}( · .+)?$/).waitFor();
+    await page.getByRole("button", { name: "Check now" }).click();
+    await thisVersion.getByText(/just now|min ago/).waitFor({ timeout: 120000 });
+    await settingsMenu.getByRole("link", { name: "Account", exact: true }).click();
     await page.getByText("This browser", { exact: true }).waitFor();
 
     // Restore form is prefilled from the snapshot.
@@ -382,7 +396,8 @@ async function run() {
     await page.getByRole("menuitemradio", { name: "Match system" }).click();
 
     // Invite a viewer, accept the link in another browser, and check what a viewer can do.
-    await page.locator('nav#nav [data-nav="users"]').click();
+    await page.locator('nav#nav [data-nav="settings"]').click();
+    await settingsMenu.getByRole("link", { name: "Users", exact: true }).click();
     await page.getByRole("button", { name: "Invite user" }).click();
     const invite = page.getByRole("dialog");
     await invite.getByLabel("Name", { exact: true }).fill("CI Viewer");
@@ -401,7 +416,9 @@ async function run() {
     await guest.getByRole("button", { name: "Create my account" }).click();
     await guest.locator(".dash-hero h1").waitFor();
     assert.equal(await guest.locator("#nav-create").isVisible(), false, "viewers cannot create databases");
-    assert.equal(await guest.locator('nav#nav [data-nav="users"]').isVisible(), false, "viewers cannot manage users");
+    await guest.locator('nav#nav [data-nav="settings"]').click();
+    await guest.getByRole("heading", { name: "Backup storage", level: 1 }).waitFor();
+    assert.equal(await guest.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Users", exact: true }).count(), 0, "viewers cannot manage users");
     await guest.goto(`${base}/#/databases/${name}/connectivity`);
     await guest.getByText("Read only").first().waitFor();
     await guest.getByText("Viewers can’t see passwords", { exact: false }).waitFor();
@@ -415,6 +432,9 @@ async function run() {
         await page.getByText(name, { exact: true }).first().waitFor();
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `horizontal overflow at ${width}px on ${hash}`);
       }
+      await page.goto(`${base}/#/settings/security`);
+      await page.getByRole("heading", { name: "Security", level: 1 }).waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `horizontal overflow at ${width}px in settings`);
       if (process.env.OPENRDS_SCREENSHOTS && width !== 320) {
         await page.screenshot({ path: path.join(process.env.OPENRDS_SCREENSHOTS, `openrds-${width}.png`), fullPage: true });
       }
@@ -424,7 +444,7 @@ async function run() {
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await page.getByRole("heading", { name: "Open your workspace" }).waitFor();
     assert.deepEqual(errors, []);
-    console.log("Browser: first-run setup, create with parameters and tags, overview, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, sidebar groups, backups tabs, servers, notifications, security settings, audit log, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, invite and viewer role, mobile layout and sign out passed.");
+    console.log("Browser: first-run setup, create with parameters and tags, overview, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, settings menu, backups tabs, servers, notifications, security settings, audit log, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, invite and viewer role, mobile layout and sign out passed.");
   } finally {
     await browser.close();
     for (const db of await api("instances")) if (db.name === name) await api(`instances/${name}`, "DELETE");

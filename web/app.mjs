@@ -13,7 +13,9 @@ import { notificationsView } from "./notifications.mjs";
 import { accountView, passwordField } from "./account.mjs";
 import { securityView } from "./policies.mjs";
 import { auditView } from "./audit.mjs";
+import { updatesView } from "./updates.mjs";
 import { startView } from "./start.mjs";
+import { inSettings, settingsSections } from "./settings-hub.mjs";
 import { serversView } from "./servers.mjs";
 import { renderAuth } from "./auth.mjs";
 import { initNav } from "./nav.mjs";
@@ -47,17 +49,21 @@ const ROUTES = [
   [/^\/databases\/([a-z0-9-]+)(?:\/([a-z]+))?$/, m => instanceView(m[1], m[2]), "instance"],
   [/^\/snapshots\/([a-f0-9]{32})\/restore$/, operatorOnly(m => restoreView(m[1]))],
   [/^\/backups(?:\/(snapshots|automated|schedules))?$/, m => backupsView(m[1] || "")],
-  [/^\/backup-storage$/, () => storageView()],
   [/^\/servers$/, () => serversView()],
   [/^\/events$/, () => { markEventsSeen(); return eventsView(); }],
-  [/^\/users$/, () => usersView()],
-  [/^\/notifications$/, () => notificationsView()],
-  [/^\/security$/, () => securityView()],
-  [/^\/audit$/, () => auditView()],
-  [/^\/account$/, () => accountView({ onIdentity })],
+  [/^\/settings\/backup-storage$/, () => inSettings("storage", storageView())],
+  [/^\/settings\/notifications$/, () => inSettings("notifications", notificationsView())],
+  [/^\/settings\/users$/, () => inSettings("users", usersView())],
+  [/^\/settings\/security$/, () => inSettings("security", securityView())],
+  [/^\/settings\/audit$/, () => inSettings("audit", auditView())],
+  [/^\/settings\/updates$/, () => inSettings("updates", updatesView())],
+  [/^\/settings\/account$/, () => inSettings("account", accountView({ onIdentity }))],
 ];
 const LEGACY = { overview: "/", databases: "/databases", backups: "/backups", activity: "/events",
-  "/snapshots": "/backups/snapshots", "/automated-backups": "/backups/schedules" };
+  "/snapshots": "/backups/snapshots", "/automated-backups": "/backups/schedules",
+  // Settings pages moved under #/settings.
+  "/backup-storage": "/settings/backup-storage", "/notifications": "/settings/notifications", "/users": "/settings/users",
+  "/security": "/settings/security", "/audit": "/settings/audit", "/updates": "/settings/updates", "/account": "/settings/account" };
 
 let view = null, routeID = 0;
 
@@ -71,6 +77,7 @@ async function route() {
   if (path.startsWith("/invite/")) { showAuth("invite", { secret: path.slice(8) }); return; }
   if (!state.signedIn) return;
   if (Object.hasOwn(LEGACY, path)) { location.replace(`#${LEGACY[path]}`); return; }
+  if (path === "/settings") { location.replace(`#/settings/${settingsSections()[0].path}`); return; }
   const id = ++routeID;
   for (const [pattern, make, kind] of ROUTES) {
     const m = pattern.exec(path);

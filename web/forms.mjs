@@ -1,6 +1,6 @@
 // Create, restore and modify pages: numbered sections like a console wizard,
 // with a summary that shows what the request will do to the host.
-import { h, icon, btn, api, alertBox, setAlert, mib, nextId, windowLabel, scheduleLabel, plural, bytes, keyValues, isLive, modal, toast, help } from "./lib.mjs";
+import { h, icon, engineLogo, btn, api, alertBox, setAlert, mib, nextId, windowLabel, scheduleLabel, plural, bytes, keyValues, isLive, modal, toast, help } from "./lib.mjs";
 import { state, loadEngines, engine, instance, track, sync, go } from "./store.mjs";
 import { servers, multiServer, roomOf } from "./servers.mjs";
 
@@ -97,7 +97,7 @@ function choiceCards(name, options, value, onChange, { label, cls = "" } = {}) {
     const input = h("input", { type: "radio", name, value: o.value, checked: o.value === value, disabled: o.disabled, id: nextId(name) });
     input.addEventListener("change", () => onChange(o.value));
     group.append(h("label", { class: "card-choice", for: input.id }, input,
-      h("span", { class: "card-body" }, o.badge && h("span", { class: `engine-badge ${o.value}` }, o.badge),
+      h("span", { class: "card-body" }, o.logo && engineLogo(o.value, "large"),
         h("strong", null, o.title), o.detail && h("small", null, o.detail), o.disabled && o.reason && h("small", { class: "reason" }, o.reason))));
     return input;
   });
@@ -246,7 +246,7 @@ function databaseForm({ mode, eng, initial, source }) {
   // 1. Engine and template (create only)
   let engineCards = null, templateCards = null;
   if (mode === "create") {
-    engineCards = choiceCards("engine", state.engines.map(e => ({ value: e.key, title: e.title, detail: ENGINE_TEXT[e.key], badge: { postgres: "PG", mysql: "My", valkey: "Vk" }[e.key] })),
+    engineCards = choiceCards("engine", state.engines.map(e => ({ value: e.key, title: e.title, detail: ENGINE_TEXT[e.key], logo: true })),
       v.engine, (key) => { v.engine = key; eng = engine(key); v.version = eng.defaultVersion; fillVersions(); fields.port.control.value = suggestPort(key, taken); v.port = Number(fields.port.control.value); rebuildParams(); updateSizes(); changed(); }, { label: "Engine", cls: "cols-3" });
     templateCards = choiceCards("template", Object.entries(TEMPLATES).map(([value, t]) => ({ value, title: t.title, detail: t.detail })), v.template, applyTemplate, { label: "Template", cls: "cols-2" });
     sections.push(section(++n, "Engine options", "Each database gets its own container and volume.", engineCards, versionField()),

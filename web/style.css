@@ -25,6 +25,7 @@
   --danger: #b3261e; --danger-hover: #8f1d17;
   --series-1: #2f6f62; --series-2: #e5780b; --grid: #ebe8e1; --axis: #cdc9bf;
   --meter-ok: #2f6f62; --meter-warn: #c27e00; --meter-critical: #c8303f;
+  --engine-postgres: #336791; --engine-mysql: #00758f; --engine-valkey: #5a6ff0;
   --scrim: rgba(12, 14, 20, .45);
   --shadow: 0 1px 0 rgba(20, 22, 29, .03), 0 1px 3px rgba(20, 22, 29, .05);
   --shadow-pop: 0 18px 48px rgba(20, 22, 29, .16), 0 2px 6px rgba(20, 22, 29, .06);
@@ -48,6 +49,7 @@
   --danger: #d6453c; --danger-hover: #b8372f;
   --series-1: #6cc0ab; --series-2: #f0913a; --grid: #1d2130; --axis: #333a4c;
   --meter-ok: #6cc0ab; --meter-warn: #e0a22c; --meter-critical: #ee5f6b;
+  --engine-postgres: #86ade0; --engine-mysql: #4fbcd2; --engine-valkey: #8c9cff;
   --scrim: rgba(0, 0, 0, .6);
   --shadow: 0 1px 2px rgba(0, 0, 0, .5);
   --shadow-pop: 0 18px 48px rgba(0, 0, 0, .6);
@@ -70,6 +72,7 @@
     --danger: #d6453c; --danger-hover: #b8372f;
     --series-1: #6cc0ab; --series-2: #f0913a; --grid: #1d2130; --axis: #333a4c;
     --meter-ok: #6cc0ab; --meter-warn: #e0a22c; --meter-critical: #ee5f6b;
+    --engine-postgres: #86ade0; --engine-mysql: #4fbcd2; --engine-valkey: #8c9cff;
     --scrim: rgba(0, 0, 0, .6);
     --shadow: 0 1px 2px rgba(0, 0, 0, .5);
     --shadow-pop: 0 18px 48px rgba(0, 0, 0, .6);
@@ -174,7 +177,8 @@ h1 .status { font-size: 14px; letter-spacing: 0; margin-left: 4px }
 .jump:hover, .jump:focus-visible { border-color: color-mix(in srgb, var(--rail-accent) 45%, var(--rail-line)); color: var(--rail-ink) }
 .jump > span.label { flex: 1 }
 .jump kbd { position: static; font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--rail-line); background: var(--rail); color: var(--rail-muted) }
-nav#nav { display: grid; gap: 8px }
+nav#nav { flex: 1 0 auto; display: flex; flex-direction: column; gap: 8px }
+.nav-end { margin-top: auto; padding-top: 8px }
 .nav-group, .nav-items { display: grid; gap: 1px }
 .nav-group.folded .nav-items { display: none }
 .nav-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 10px 4px; border: 0; border-radius: 6px; background: none; font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: .1em; font-weight: 500; color: var(--rail-muted); cursor: pointer }
@@ -194,6 +198,7 @@ nav#nav .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsi
 nav#nav a[aria-current="page"] .nav-count { color: var(--rail-active-ink); opacity: .7 }
 .nav-badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 750; color: #fff; background: var(--rail-accent) }
 .nav-badge.warn { color: var(--warn); background: var(--warn-bg) }
+.nav-dot { width: 8px; height: 8px; margin: 0 4px 0 auto; border-radius: 50%; flex: none; background: var(--rail-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--rail-accent) 22%, transparent) }
 .nav-dbs:empty { display: none }
 nav#nav a.db-quick { min-height: 31px; padding: 5px 10px 5px 12px; font-size: 13.5px; font-weight: 500; gap: 10px }
 nav#nav a.db-quick.more { color: var(--rail-muted); font-size: 12.5px }
@@ -234,6 +239,7 @@ nav#nav a.db-quick.more .icon { width: 13px; height: 13px }
 .shell.collapsed .start-card { padding: 9px 0; place-items: center }
 .shell.collapsed .start-card-head { justify-content: center }
 .shell.collapsed .nav-badge { position: absolute; top: 2px; right: 4px; min-width: 16px; height: 16px; font-size: 10px; padding: 0 4px }
+.shell.collapsed .nav-dot { position: absolute; top: 7px; right: 11px; margin: 0 }
 .shell.collapsed .account-btn { justify-content: center; padding-inline: 0 }
 .scrim { position: fixed; inset: 0; z-index: 25; background: var(--scrim) }
 .workspace { min-width: 0; display: flex; flex-direction: column; background-image: radial-gradient(var(--grid-dot) 1px, transparent 1.2px); background-size: 22px 22px; background-position: -11px -11px }
@@ -314,9 +320,10 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); width
 .db-cell { display: flex; align-items: center; gap: 10px }
 .db-link { font-weight: 650; text-decoration: none }
 .db-link:hover { text-decoration: underline }
-.engine-badge { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 0; flex-shrink: 0; color: var(--ink-2); background: var(--surface-3); border: 1px solid var(--line); position: relative }
-.engine-badge::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--engine, var(--line-strong)) }
-.engine-badge.postgres { --engine: #3b6fb6 } .engine-badge.mysql { --engine: #d9822b } .engine-badge.valkey { --engine: #d6404e }
+.engine-badge { --engine: var(--muted); display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0; color: var(--engine);
+  background: color-mix(in srgb, var(--engine) 11%, var(--surface)); border: 1px solid color-mix(in srgb, var(--engine) 22%, var(--line)) }
+.engine-badge .logo { width: 62%; height: 62%; display: block }
+.engine-badge.postgres { --engine: var(--engine-postgres) } .engine-badge.mysql { --engine: var(--engine-mysql) } .engine-badge.valkey { --engine: var(--engine-valkey) }
 .tag-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px }
 .tag-chip { font-size: 11px; padding: 0 7px; border-radius: 5px; background: var(--surface-3); color: var(--ink-2); white-space: nowrap }
 table.diff th[scope="row"] { font-weight: 600; color: var(--ink-2); background: transparent; font-size: 13px }
@@ -613,7 +620,7 @@ pre.logs { max-height: 440px; overflow: auto; white-space: pre; overflow-wrap: n
   .page-actions .menu-wrap .btn { width: 100% }
 }
 @media print {
-  .sidebar, .topbar, .toasts, .page-actions, .tabs { display: none }
+  .sidebar, .topbar, .toasts, .page-actions, .tabs, .settings-nav { display: none }
   .shell { display: block }
 }
 @media (forced-colors: active) {
@@ -932,7 +939,7 @@ td.actions { text-align: right; width: 1% }
 .engine-pick small { color: var(--muted); font-size: 13px }
 .engine-pick > .icon { color: var(--muted); transition: transform .15s var(--ease) }
 .engine-pick:hover > .icon { transform: translateX(3px); color: var(--ink) }
-.engine-pick .engine-badge { width: 40px; height: 40px; font-size: 13px }
+.engine-pick .engine-badge { width: 44px; height: 44px; border-radius: 12px }
 .how-it-works { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px }
 .how-it-works li { display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px; border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--line) }
 .how-it-works small { display: block; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted) }
@@ -1056,9 +1063,9 @@ td.actions .cell-actions { flex-wrap: nowrap; white-space: nowrap; justify-conte
 .tag-chip.more { color: var(--muted) }
 .seg-count { font-family: var(--mono); font-weight: 500 }
 ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent) }
-.engine-badge.large { width: 40px; height: 40px; font-size: 13px; border-radius: 11px }
-.engine-badge.xl { width: 48px; height: 48px; font-size: 14px; border-radius: 13px }
-.engine-badge.large::after, .engine-badge.xl::after { left: 9px; right: 9px; height: 3px }
+.engine-badge.large { width: 40px; height: 40px; border-radius: 11px }
+.engine-badge.xl { width: 48px; height: 48px; border-radius: 13px }
+.engine-badge.small { width: 24px; height: 24px; border-radius: 7px }
 
 /* copyable endpoint: a quiet pill that reads like a terminal token */
 .endpoint { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 7px 3px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font-family: var(--mono); font-size: 12.5px; white-space: nowrap; transition: border-color .15s var(--ease), background .15s var(--ease) }
@@ -1293,6 +1300,8 @@ dl.rows .row.tight { gap: 8px }
 .move-steps li.done { color: var(--good) }
 .move-steps li.current { color: var(--ink) }
 .move-steps .icon { width: 14px; height: 14px }
+.update-foot { justify-content: space-between; gap: 12px 16px }
+.update-foot .note-line { flex: 1 1 320px }
 .move-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; margin: 0 3px }
 .hint.warn-text { color: var(--warn) }
 
@@ -1313,6 +1322,7 @@ dl.rows .row.tight { gap: 8px }
 .palette-icon.good::after, .palette-icon.critical::after, .palette-icon.warn::after, .palette-icon.info::after, .palette-icon.neutral::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--surface) }
 .palette-icon.good::after { background: var(--dot-good) } .palette-icon.critical::after { background: var(--dot-critical) } .palette-icon.warn::after { background: var(--dot-warn) }
 .palette-icon.info::after { background: var(--dot-info) } .palette-icon.neutral::after { background: var(--dot-neutral) }
+.palette-icon.engine-badge { color: var(--engine); background: color-mix(in srgb, var(--engine) 11%, var(--surface)) }
 .palette-text { display: grid; min-width: 0; flex: 1 }
 .palette-text strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .palette-text small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -1326,3 +1336,25 @@ dialog.modal.confirm-dialog { width: min(440px, calc(100% - 24px)) }
 .table-note { margin: 0; padding: 10px 20px 14px; border-top: 1px solid var(--line) }
 .note-line { display: flex; align-items: flex-start; gap: 8px; margin: 0 }
 .note-line .icon { width: 16px; height: 16px; margin-top: 2px; color: var(--muted) }
+
+/* ---------- settings: a menu of the sections beside each section's page */
+.settings-page { container-type: inline-size }
+.settings-layout { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 32px; align-items: start }
+.settings-nav { position: sticky; top: 82px; display: grid; gap: 18px; padding-top: 2px }
+.settings-group { display: grid; gap: 2px }
+.settings-label { padding: 0 10px 4px; font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted) }
+.settings-nav a { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 7px 10px; border-radius: 9px; color: var(--ink-2); text-decoration: none; font-weight: 550; white-space: nowrap; transition: background .12s var(--ease), color .12s var(--ease) }
+.settings-nav a .icon { width: 17px; height: 17px; color: var(--muted) }
+.settings-nav a .label { flex: 1; min-width: 0 }
+.settings-nav a:hover { background: color-mix(in srgb, var(--surface-3) 80%, transparent); color: var(--ink) }
+.settings-nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent-ink); font-weight: 650 }
+.settings-nav a[aria-current="page"] .icon { color: var(--accent-ink) }
+.settings-nav .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 750; color: var(--on-accent); background: var(--accent) }
+@container (max-width: 760px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 18px }
+  .settings-nav { position: static; display: flex; gap: 6px; overflow-x: auto; padding: 0 0 4px; scrollbar-width: thin }
+  .settings-group { display: contents }
+  .settings-label { display: none }
+  .settings-nav a { flex: none; min-height: 34px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface) }
+  .settings-nav a[aria-current="page"] { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); background: var(--accent-soft) }
+}

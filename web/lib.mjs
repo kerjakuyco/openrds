@@ -35,6 +35,9 @@ export function icon(name, cls = "icon") {
   return s("svg", { class: cls, "aria-hidden": "true" }, s("use", { href: `/icons.svg#${name}` }));
 }
 
+// An engine's logo on a tile in its colour; cls sets the size (small, large, xl).
+export const engineLogo = (key, cls = "") => h("span", { class: `engine-badge ${key} ${cls}`.trim(), "aria-hidden": "true" }, icon(`engine-${key}`, "logo"));
+
 export const btn = (label, onclick, cls = "", attrs = {}) =>
   h("button", { type: "button", class: `btn ${cls}`.trim(), onclick, ...attrs }, label);
 

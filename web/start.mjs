@@ -13,7 +13,7 @@ export function steps() {
   const unprotected = dbs.find(d => !d.backupRetentionDays);
   const list = [];
   if (state.me?.token && state.users && !state.users.length) {
-    list.push({ id: "account", title: "Create your administrator account", done: false, href: "#/account",
+    list.push({ id: "account", title: "Create your administrator account", done: false, href: "#/settings/account",
       text: "Sign in with your own account.", action: "Create account" });
   }
   list.push(
@@ -23,11 +23,11 @@ export function steps() {
       text: "Copy a snippet for your language." },
     { id: "backups", title: "Turn on automated backups", done: dbs.length > 0 && !unprotected, href: unprotected ? `#/databases/${unprotected.name}/modify` : "#/backups/schedules", action: "Set a schedule",
       text: "Backups on a schedule, kept as long as you choose." },
-    { id: "offsite", title: "Keep an offsite copy", done: flag("openrds-downloaded") || Boolean(state.storage?.enabled), href: "#/backup-storage", action: "Set up storage",
+    { id: "offsite", title: "Keep an offsite copy", done: flag("openrds-downloaded") || Boolean(state.storage?.enabled), href: "#/settings/backup-storage", action: "Set up storage",
       text: "Copy backups to S3-compatible storage." },
   );
   if (can("admin") && !state.me?.token) {
-    list.push({ id: "team", title: "Invite your team", done: (state.users?.length || 0) > 1, href: "#/users", action: "Invite people",
+    list.push({ id: "team", title: "Invite your team", done: (state.users?.length || 0) > 1, href: "#/settings/users", action: "Invite people",
       text: "Give everyone their own sign-in." });
   }
   return list;

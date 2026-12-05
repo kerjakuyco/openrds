@@ -72,7 +72,6 @@ export function initNav({ onSignOut, theme, setTheme }) {
   let accountSig = "";
   function render() {
     if (!state.me) return;
-    document.querySelectorAll(".admin-only").forEach(el => { el.hidden = !can("admin"); });
     $("nav-create").hidden = !can("operator");
     // Only databases that need you get their own links; Databases and
     // Jump to reach the rest.
@@ -91,6 +90,7 @@ export function initNav({ onSignOut, theme, setTheme }) {
         h("span", { class: `dot ${st.tone}`, "aria-hidden": "true" }), h("span", { class: "label" }, d.name), h("span", { class: "sr-only" }, `, ${st.label}`));
     }), dbs.length > QUICK ? h("a", { href: "#/databases", class: "db-quick more" }, h("span", { class: "label" }, `${dbs.length - QUICK} more`), icon("chevron-right")) : "");
     badge($("events-badge"), newFailures(), "New failed operations");
+    $("settings-badge").hidden = !(can("admin") && state.host?.update?.behind);
     // Getting started, as a small card until it is done or hidden.
     const list = state.instances ? steps() : [];
     const left = list.length ? remaining() : 0;
@@ -117,7 +117,7 @@ export function initNav({ onSignOut, theme, setTheme }) {
     $("account").replaceChildren(menu("", [
       { element: profile },
       "-",
-      { label: "Account settings", icon: "key", run: () => { location.hash = "#/account"; } },
+      { label: "Account settings", icon: "key", run: () => { location.hash = "#/settings/account"; } },
       "-",
       { element: h("div", { class: "menu-theme-row", role: "presentation" }, h("span", { class: "menu-heading" }, "Theme"), themes) },
       "-",

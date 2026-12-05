@@ -28,7 +28,7 @@ export function securityView() {
   const admin = can("admin");
   const head = h("div", { class: "page-head" }, h("div", null, h("h1", null, "Security"),
     h("p", { class: "muted" }, "Sign-in rules and who can open the console.")),
-    admin ? h("div", { class: "page-actions" }, h("a", { class: "btn", href: "#/audit" }, icon("list"), "Audit log")) : null);
+    admin ? h("div", { class: "page-actions" }, h("a", { class: "btn", href: "#/settings/audit" }, icon("list"), "Audit log")) : null);
   if (!admin) {
     return { ...page, el: h("div", { class: "stack-gap" }, head, panel("Security", {}, empty("key", "Admins only", "Ask an admin to change these settings."))) };
   }

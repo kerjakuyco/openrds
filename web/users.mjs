@@ -89,7 +89,7 @@ function resetLink(u) {
 }
 
 function rowActions(u) {
-  if (state.me?.id === u.id) return h("a", { class: "btn small ghost", href: "#/account" }, "Your account");
+  if (state.me?.id === u.id) return h("a", { class: "btn small ghost", href: "#/settings/account" }, "Your account");
   const disabled = u.status === "disabled";
   return h("div", { class: "cell-actions" },
     u.status === "invited" ? h("button", { type: "button", class: "btn small", onclick: () => resetLink(u) }, icon("refresh"), "Resend invite") : null,

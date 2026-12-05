@@ -42,24 +42,17 @@
         <div class="nav-group nav-main">
           <a href="#/" data-nav="dashboard" title="Dashboard"><svg class="icon" aria-hidden="true"><use href="/icons.svg#overview"/></svg><span class="label">Dashboard</span></a>
           <a href="#/databases" data-nav="databases" title="Databases"><svg class="icon" aria-hidden="true"><use href="/icons.svg#db"/></svg><span class="label">Databases</span><span id="db-count" class="nav-count"></span></a>
-          <a href="#/servers" data-nav="servers" title="Servers"><svg class="icon" aria-hidden="true"><use href="/icons.svg#host"/></svg><span class="label">Servers</span><span id="server-count" class="nav-count"></span></a>
           <a href="#/backups" data-nav="backups" title="Backups"><svg class="icon" aria-hidden="true"><use href="/icons.svg#archive"/></svg><span class="label">Backups</span></a>
+          <a href="#/servers" data-nav="servers" title="Servers"><svg class="icon" aria-hidden="true"><use href="/icons.svg#host"/></svg><span class="label">Servers</span><span id="server-count" class="nav-count"></span></a>
           <a href="#/events" data-nav="events" title="Events"><svg class="icon" aria-hidden="true"><use href="/icons.svg#bell"/></svg><span class="label">Events</span><span id="events-badge" class="nav-badge warn" hidden></span></a>
         </div>
         <section class="nav-group nav-dbs-group" data-group="dbs" id="nav-dbs-group" hidden>
           <button class="nav-label" type="button" aria-expanded="true" aria-controls="nav-dbs"><span class="label">Needs attention</span><svg class="icon chevron" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
           <div id="nav-dbs" class="nav-items nav-dbs"></div>
         </section>
-        <section class="nav-group" data-group="settings">
-          <button class="nav-label" type="button" aria-expanded="true" aria-controls="nav-settings"><span class="label">Settings</span><svg class="icon chevron" aria-hidden="true"><use href="/icons.svg#chevron"/></svg></button>
-          <div id="nav-settings" class="nav-items">
-            <a href="#/backup-storage" data-nav="storage" title="Backup storage"><svg class="icon" aria-hidden="true"><use href="/icons.svg#cloud"/></svg><span class="label">Backup storage</span></a>
-            <a href="#/users" data-nav="users" class="admin-only" title="Users" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#users"/></svg><span class="label">Users</span></a>
-            <a href="#/notifications" data-nav="notifications" class="admin-only" title="Notifications" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#alert"/></svg><span class="label">Notifications</span></a>
-            <a href="#/security" data-nav="security" class="admin-only" title="Security" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#shield"/></svg><span class="label">Security</span></a>
-            <a href="#/audit" data-nav="audit" class="admin-only" title="Audit log" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#list"/></svg><span class="label">Audit log</span></a>
-          </div>
-        </section>
+        <div class="nav-group nav-end">
+          <a href="#/settings" data-nav="settings" title="Settings"><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"/></svg><span class="label">Settings</span><span id="settings-badge" class="nav-dot" hidden><span class="sr-only">, a new version is out</span></span></a>
+        </div>
       </nav>
       <div class="side-foot">
         <a id="nav-start" class="start-card" href="#/getting-started" data-nav="start" title="Getting started" hidden>
