@@ -13,8 +13,10 @@ const KINDS = [
 ];
 const CATEGORIES = [
   { value: "health", title: "Database health", short: "Health", symbol: "pulse", detail: "Unhealthy, crashed, out of memory or stopped, and healthy again." },
+  { value: "alarms", title: "Alarms", short: "Alarms", symbol: "bell", detail: "CPU, memory, connections, replica lag or disk above an alarm’s threshold, and back." },
   { value: "failures", title: "Failed operations", short: "Failures", symbol: "error", detail: "Backups, restores, copies to storage and changes that failed." },
   { value: "disk", title: "Disk space", short: "Disk", symbol: "disk", detail: "Free space for backups runs low, and recovers." },
+  { value: "maintenance", title: "Maintenance", short: "Maintenance", symbol: "download", detail: "An engine patch is ready, or was applied in a maintenance window." },
   { value: "security", title: "Security", short: "Security", symbol: "shield", detail: "Locked sign-ins, new admins, settings changes and blocked addresses." },
 ];
 const URL_HINTS = {

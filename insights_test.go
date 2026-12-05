@@ -96,9 +96,9 @@ func TestEachEngineIsReadThroughItsOwnClient(t *testing.T) {
 		engine, answer string
 		want           dbSample
 	}{
-		{"postgres", "5|2|100|123456|9900|100\n", dbSample{conns: 5, active: 2, maxConns: 100, ops: 123456, hits: 9900, misses: 100, activeKnown: true}},
-		{"mysql", "Innodb_buffer_pool_read_requests\t5000\nInnodb_buffer_pool_reads\t50\nQuestions\t777\nThreads_connected\t8\nmax_connections\t151\nactive\t2\n",
-			dbSample{conns: 7, active: 2, maxConns: 151, ops: 777, hits: 4950, misses: 50, activeKnown: true}},
+		{"postgres", "5|2|100|123456|9900|100|12.5\n", dbSample{conns: 5, active: 2, maxConns: 100, ops: 123456, hits: 9900, misses: 100, activeKnown: true, longest: 12.5}},
+		{"mysql", "Innodb_buffer_pool_read_requests\t5000\nInnodb_buffer_pool_reads\t50\nQuestions\t777\nThreads_connected\t8\nmax_connections\t151\nactive\t2\nlongest\t42\n",
+			dbSample{conns: 7, active: 2, maxConns: 151, ops: 777, hits: 4950, misses: 50, activeKnown: true, longest: 42}},
 		{"valkey", "# Clients\r\nconnected_clients:4\r\nmaxclients:10000\r\n# Stats\r\ntotal_commands_processed:4242\r\nkeyspace_hits:80\r\nkeyspace_misses:20\r\n",
 			dbSample{conns: 3, maxConns: 10000, ops: 4242, hits: 80, misses: 20}},
 	}

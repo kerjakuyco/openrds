@@ -44,6 +44,10 @@ type backup struct {
 	Parameters map[string]string `json:"parameters,omitempty"`
 	// The copy in backup storage, when storage is connected.
 	Offsite *offsiteCopy `json:"offsite,omitempty"`
+	// In storage's meta.json only: the key the copy's data is sealed with.
+	KeyID string `json:"keyId,omitempty"`
+	// The latest restore drill of this backup.
+	Drill *drillResult `json:"drill,omitempty"`
 }
 
 func (m *manager) backupDir() string { return filepath.Join(m.dir, "backups") }

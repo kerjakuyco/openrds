@@ -399,7 +399,8 @@ func (m *manager) replicate(ctx context.Context, src record, req replicaRequest)
 		return r, fail(409, fmt.Sprintf("%s already has %d read replicas, the most it can have.", src.Name, maxReplicas))
 	}
 	spec := instanceSpec{Name: req.Name, Engine: src.Engine, Version: src.version(), Server: src.Server, Port: req.Port, CPUs: src.CPUs, MemoryMiB: src.MemoryMiB,
-		DiskGiB: src.DiskGiB, Parameters: maps.Clone(src.Parameters), RequireTLS: src.RequireTLS, BackupWindow: src.BackupWindow, Tags: maps.Clone(src.Tags)}
+		DiskGiB: src.DiskGiB, Parameters: maps.Clone(src.Parameters), RequireTLS: src.RequireTLS, BackupWindow: src.BackupWindow, Tags: maps.Clone(src.Tags),
+		MaintenanceWindow: src.MaintenanceWindow, AutoPatch: src.AutoPatch}
 	if req.CPUs != nil {
 		spec.CPUs = *req.CPUs
 	}

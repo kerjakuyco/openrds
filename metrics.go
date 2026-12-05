@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,10 @@ type point struct {
 	Read   float64 `json:"read"`
 	Write  float64 `json:"write"`
 	PIDs   int     `json:"pids"`
+	Cores  int     `json:"cores,omitempty"` // CPUs online on its server
+	// A capped data volume: bytes in use and its usable size, read every few minutes.
+	DiskUsed int64 `json:"diskUsed,omitempty"`
+	DiskSize int64 `json:"diskSize,omitempty"`
 	// What the engine itself reports, when it answered.
 	DB *dbPoint `json:"db,omitempty"`
 }
@@ -387,13 +392,24 @@ type history struct {
 	unavailable string              // why history cannot be collected, if it cannot
 	points      map[string][]point  // by Compose project, oldest first
 	last        map[string]counters // baseline for the next rate
+	disks       map[string]diskUse  // the last data volume reading, by Compose project
 	lastError   string
 }
+
+// How full a capped data volume is. Readings come every diskReadEvery and
+// carry over to the readings in between.
+type diskUse struct {
+	at         time.Time
+	used, size int64
+}
+
+const diskReadEvery = 5 * time.Minute
 
 func (h *history) init(path string, interval time.Duration) {
 	h.path, h.interval = path, interval
 	h.points = make(map[string][]point)
 	h.last = make(map[string]counters)
+	h.disks = make(map[string]diskUse)
 }
 
 func measure(id string, s rawStats) counters {
@@ -432,7 +448,7 @@ func (h *history) add(project, id string, s rawStats, db *dbSample) {
 	if !ok || prev.id != id || seconds <= 0 {
 		return // the first reading of a container is only a baseline
 	}
-	p := point{At: cur.at.Unix(), Limit: int64(s.Memory.Limit), PIDs: s.PIDs.Current,
+	p := point{At: cur.at.Unix(), Limit: int64(s.Memory.Limit), PIDs: s.PIDs.Current, Cores: s.CPU.Online,
 		NetIn: perSecond(cur.netIn, prev.netIn, seconds), NetOut: perSecond(cur.netOut, prev.netOut, seconds),
 		Read: perSecond(cur.read, prev.read, seconds), Write: perSecond(cur.write, prev.write, seconds)}
 	if cur.system > prev.system && cur.cpu >= prev.cpu {
@@ -452,7 +468,24 @@ func (h *history) add(project, id string, s rawStats, db *dbSample) {
 	if db != nil {
 		p.DB = engineRates(prev.db, db)
 	}
+	if d, ok := h.disks[project]; ok && cur.at.Sub(d.at) < 3*diskReadEvery {
+		p.DiskUsed, p.DiskSize = d.used, d.size
+	}
 	h.points[project] = append(h.points[project], p)
+}
+
+// Whether the data volume of a database is due for a reading.
+func (h *history) diskDue(project string, now time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	d, ok := h.disks[project]
+	return !ok || now.Sub(d.at) >= diskReadEvery
+}
+
+func (h *history) noteDisk(project string, d diskUse) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.disks[project] = d
 }
 
 // Drop readings older than the history span and series of removed instances.
@@ -473,6 +506,11 @@ func (h *history) prune(keep map[string]bool, now time.Time) {
 			delete(h.last, project)
 		}
 	}
+	for project := range h.disks {
+		if !keep[project] {
+			delete(h.disks, project)
+		}
+	}
 }
 
 func (h *history) forget(project string) {
@@ -480,6 +518,7 @@ func (h *history) forget(project string) {
 	defer h.mu.Unlock()
 	delete(h.points, project)
 	delete(h.last, project)
+	delete(h.disks, project)
 }
 
 // The newest reading, if it is recent enough to describe the database now.
@@ -516,7 +555,8 @@ func (h *history) series(project string, span time.Duration, now time.Time) []po
 		}
 		f := float64(n)
 		out = append(out, point{At: sum.At / n, CPU: sum.CPU / f, Memory: sum.Memory / n, Limit: sum.Limit,
-			NetIn: sum.NetIn / f, NetOut: sum.NetOut / f, Read: sum.Read / f, Write: sum.Write / f, PIDs: sum.PIDs, DB: db.point()})
+			NetIn: sum.NetIn / f, NetOut: sum.NetOut / f, Read: sum.Read / f, Write: sum.Write / f, PIDs: sum.PIDs,
+			Cores: sum.Cores, DiskUsed: sum.DiskUsed, DiskSize: sum.DiskSize, DB: db.point()})
 	}
 	for _, p := range pts {
 		if k := p.At / bucket; n == 0 || k != key {
@@ -533,6 +573,10 @@ func (h *history) series(project string, span time.Duration, now time.Time) []po
 		sum.Read += p.Read
 		sum.Write += p.Write
 		sum.PIDs = max(sum.PIDs, p.PIDs)
+		sum.Cores = p.Cores
+		if p.DiskSize > 0 {
+			sum.DiskUsed, sum.DiskSize = p.DiskUsed, p.DiskSize
+		}
 		n++
 	}
 	flush()
@@ -544,6 +588,7 @@ func (h *history) series(project string, span time.Duration, now time.Time) []po
 type dbAverage struct {
 	sum                 dbPoint
 	n, active, hit, lag int
+	longest             *float64 // the longest in the bucket, rather than an average
 }
 
 func (a *dbAverage) add(p *dbPoint) {
@@ -565,6 +610,10 @@ func (a *dbAverage) add(p *dbPoint) {
 	if p.Lag != nil {
 		a.lag++
 		a.sum.Lag = ptrAdd(a.sum.Lag, *p.Lag)
+	}
+	if p.Longest != nil && (a.longest == nil || *p.Longest > *a.longest) {
+		v := *p.Longest
+		a.longest = &v
 	}
 }
 
@@ -594,6 +643,7 @@ func (a *dbAverage) point() *dbPoint {
 		v := *a.sum.Lag / float64(a.lag)
 		p.Lag = &v
 	}
+	p.Longest = a.longest
 	return p
 }
 
@@ -745,11 +795,45 @@ func (m *manager) sampleServer(ctx context.Context, server string, engine statsR
 					db.lag = st.Lag
 				}
 			}
+			if r.DiskGiB > 0 && m.history.diskDue(project, s.Read) {
+				if d, ok := m.readDisk(ctx, r, id); ok {
+					d.at = s.Read
+					m.history.noteDisk(project, d)
+				}
+			}
 			m.history.add(project, id, s, db)
 		})
 	}
 	wg.Wait()
 	return err
+}
+
+// How full a capped data volume is, from the filesystem inside the container:
+// a statfs call, unlike the recursive scan the storage view runs.
+func (m *manager) readDisk(ctx context.Context, r record, container string) (diskUse, bool) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := m.engineClient(ctx, r, container, "exec df -kP "+r.dataMount(), "")
+	if err != nil {
+		return diskUse{}, false
+	}
+	return parseDF(out)
+}
+
+// The last line of POSIX df output: filesystem, size, used and available in
+// KiB, capacity, mount point. The usable size leaves out blocks reserved for root.
+func parseDF(out string) (diskUse, bool) {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	f := strings.Fields(lines[len(lines)-1])
+	if len(f) < 6 {
+		return diskUse{}, false
+	}
+	used, err1 := strconv.ParseInt(f[2], 10, 64)
+	avail, err2 := strconv.ParseInt(f[3], 10, 64)
+	if err1 != nil || err2 != nil || used < 0 || avail < 0 || used+avail == 0 {
+		return diskUse{}, false
+	}
+	return diskUse{used: used << 10, size: (used + avail) << 10}, true
 }
 
 // Sample every interval and keep a copy on disk so an update keeps the charts.
@@ -759,12 +843,14 @@ func (m *manager) sampleMetrics(ctx context.Context) {
 	defer tick.Stop()
 	defer persist.Stop()
 	m.sample(ctx, time.Now().UTC())
+	m.evaluateAlarms(ctx, time.Now().UTC())
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-tick.C:
 			m.sample(ctx, now.UTC())
+			m.evaluateAlarms(ctx, time.Now().UTC())
 		case <-persist.C:
 			if err := m.history.save(); err != nil {
 				log.Printf("saving metric history: %v", err)

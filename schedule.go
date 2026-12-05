@@ -10,7 +10,10 @@ import (
 	"time"
 )
 
-const defaultBackupWindow = "03:00-03:30"
+const (
+	defaultBackupWindow      = "03:00-03:30"
+	defaultMaintenanceWindow = "sun:04:00-sun:04:30" // after the default backup window
+)
 
 // How often automated backups may run, in hours. Each divides a day, so the
 // backup times are the same every day.
@@ -40,6 +43,53 @@ func parseWindow(w string) (start, length int, ok bool) {
 	start = minutes(p[1], p[2])
 	length = (minutes(p[3], p[4]) - start + 1440) % 1440
 	return start, length, length >= 30
+}
+
+var (
+	weekdays           = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+	maintenancePattern = regexp.MustCompile(`^(mon|tue|wed|thu|fri|sat|sun):([01][0-9]|2[0-3]):([0-5][0-9])-(mon|tue|wed|thu|fri|sat|sun):([01][0-9]|2[0-3]):([0-5][0-9])$`)
+)
+
+// A weekly UTC window, as in RDS, as minutes after Monday midnight. It may
+// wrap past Sunday midnight, and lasts from 30 minutes to a day.
+func parseMaintenance(w string) (start, length int, ok bool) {
+	p := maintenancePattern.FindStringSubmatch(w)
+	if p == nil {
+		return 0, 0, false
+	}
+	at := func(day, h, m string) int {
+		hh, _ := strconv.Atoi(h)
+		mm, _ := strconv.Atoi(m)
+		return slices.Index(weekdays, day)*1440 + hh*60 + mm
+	}
+	start = at(p[1], p[2], p[3])
+	length = (at(p[4], p[5], p[6]) - start + 7*1440) % (7 * 1440)
+	return start, length, length >= 30 && length <= 1440
+}
+
+// The latest opening of the weekly maintenance window at or before now, and
+// whether it is still open.
+func maintenanceWindow(w string, now time.Time) (opened time.Time, open bool) {
+	start, length, ok := parseMaintenance(w)
+	if !ok {
+		start, length, _ = parseMaintenance(defaultMaintenanceWindow)
+	}
+	now = now.UTC()
+	monday := now.Truncate(24*time.Hour).AddDate(0, 0, -((int(now.Weekday()) + 6) % 7))
+	opened = monday.Add(time.Duration(start) * time.Minute)
+	if opened.After(now) {
+		opened = opened.AddDate(0, 0, -7)
+	}
+	return opened, now.Before(opened.Add(time.Duration(length) * time.Minute))
+}
+
+// When maintenance next starts: the current opening while the window is open.
+func nextMaintenance(w string, now time.Time) time.Time {
+	opened, open := maintenanceWindow(w, now)
+	if open {
+		return opened
+	}
+	return opened.AddDate(0, 0, 7)
 }
 
 // The latest opening of the backup window at or before now, and whether it
@@ -183,11 +233,21 @@ func (m *manager) expireBackups(ctx context.Context, now time.Time) {
 func (m *manager) maintain(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
+	m.cleanDrills(ctx)
 	for {
 		now := time.Now().UTC()
 		m.expireBackups(ctx, now)
 		for _, name := range m.dueBackups(ctx, now) {
 			go m.automatedBackup(ctx, name)
+		}
+		for _, name := range m.duePatches(ctx, now) {
+			go m.automatedPatch(ctx, name)
+		}
+		for _, name := range m.dueDrills(now) {
+			go m.automatedDrill(ctx, name)
+		}
+		if due := m.claimPatchCheck(now, false); due != nil {
+			go m.runPatchCheck(ctx, due)
 		}
 		go m.syncOffsite() // copies new backups and retries failed ones
 		go m.watchHealth(ctx)

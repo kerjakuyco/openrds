@@ -4,6 +4,7 @@ import { state, subscribe, sync, instance, engine, can } from "./store.mjs";
 import { markDownloaded } from "./start.mjs";
 import { editBackups } from "./settings.mjs";
 import { storageCell } from "./storage.mjs";
+import { drillChip, testBackup } from "./drills.mjs";
 
 const kindLabel = (b) => b.final ? "Final snapshot" : b.format === "physical" || b.binlogFile ? "Base backup" : b.kind === "automated" ? "Automated" : "Manual";
 
@@ -37,11 +38,12 @@ async function download(b) {
 }
 
 // Restore is the main action; the rest sit in a small menu.
-function backupActions(b) {
+function backupActions(b, onChange) {
   return h("div", { class: "cell-actions" },
     h("a", { class: "text-btn", href: `#/snapshots/${b.id}/restore`, "aria-label": `Restore the ${when(b.createdAt)} backup of ${b.name}` }, icon("restore"), "Restore"),
     menu("", [
       { label: "Download", icon: "download", run: () => download(b) },
+      { label: "Test restore", icon: "check", run: () => testBackup(b, onChange) },
       b.kind === "automated" ? { label: "Keep as snapshot", icon: "shield", run: () => keep(b) } : null,
       "-",
       { label: "Delete", icon: "trash", danger: true, run: () => confirmDeleteBackup(b) },
@@ -49,7 +51,7 @@ function backupActions(b) {
 }
 
 // With onSort, the rows are a page the server sorted.
-export function backupTable(list, { showInstance = true, showType = true, sort = { key: "created", dir: "desc" }, onSort } = {}) {
+export function backupTable(list, { showInstance = true, showType = true, sort = { key: "created", dir: "desc" }, onSort, onChange = sync } = {}) {
   const columns = [
     { key: "created", label: "Backup", sort: b => Date.parse(b.createdAt), value: b => h("div", { class: "stack" }, h("strong", null, when(b.createdAt)), h("small", null, ago(b.createdAt))) },
     showInstance && { key: "name", label: "Database", sort: b => b.name, value: b => h("div", { class: "stack" },
@@ -58,8 +60,9 @@ export function backupTable(list, { showInstance = true, showType = true, sort =
       h("span", { class: `chip ${b.final ? "info" : b.kind === "automated" ? "neutral" : "good"}` }, kindLabel(b)), b.note ? h("small", null, b.note) : null) },
     { key: "size", label: "Size", sort: b => b.bytes, cls: "num", value: b => bytes(b.bytes) },
     { key: "expires", label: "Expires", sort: b => b.expiresAt ? Date.parse(b.expiresAt) : Infinity, value: b => b.expiresAt ? h("span", { title: when(b.expiresAt) }, ago(b.expiresAt)) : h("span", { class: "muted" }, "Never") },
+    { key: "drill", label: "Restore test", value: b => drillChip(b.drill) || h("span", { class: "muted" }, "—") },
     state.storage?.enabled && { key: "offsite", label: "Storage", value: storageCell },
-    can("operator") && { key: "actions", label: h("span", { class: "sr-only" }, "Actions"), cls: "actions", value: backupActions },
+    can("operator") && { key: "actions", label: h("span", { class: "sr-only" }, "Actions"), cls: "actions", value: b => backupActions(b, onChange) },
   ].filter(Boolean);
   return dataTable({ columns, rows: list, sortKey: sort.key, sortDir: sort.dir, onSort, sorted: Boolean(onSort), caption: "Backups" });
 }
@@ -172,7 +175,7 @@ export function backupsView(tab = "") {
     count.textContent = page.total.toLocaleString();
     totals.textContent = page.total ? `${bytes(page.bytes)} on this server. Download copies to keep them safe.` : "";
     const next = dbs.filter(d => d.nextBackupAt && isLive(d)).map(d => d.nextBackupAt).sort()[0];
-    listSlot.replaceChildren(page.items.length ? backupTable(page.items, { showType: tab !== "automated", sort: ui.sort, onSort })
+    listSlot.replaceChildren(page.items.length ? backupTable(page.items, { showType: tab !== "automated", sort: ui.sort, onSort, onChange: () => load(true) })
       : ui.instance ? empty("archive", "No backups of this database", "Choose another database.")
         : tab === "automated" ? empty("history", "No automated backups yet", next ? `The first one runs ${ago(next)}.` : "Turn one on under Schedules.")
           : tab === "snapshots" ? empty("camera", "No snapshots yet", "Use Actions → Take snapshot on a database.")

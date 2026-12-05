@@ -141,6 +141,9 @@ func dbAlias(r record) string {
 	if r.staging {
 		return "openrds-" + r.Name + "-upgrading"
 	}
+	if r.drill {
+		return "openrds-" + r.Name + "-drill"
+	}
 	return "openrds-" + r.Name
 }
 
@@ -177,6 +180,9 @@ func (m *manager) compose(ctx context.Context, r record, in io.Reader, out io.Wr
 	}
 	if r.staging {
 		base = append(base, "--file", filepath.Join(m.templates, "upgrade.yaml"))
+	}
+	if r.drill {
+		base = append(base, "--file", filepath.Join(m.templates, "drill.yaml"))
 	}
 	srv, ok := m.server(r.Server)
 	if !ok {

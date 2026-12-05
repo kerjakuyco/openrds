@@ -19,18 +19,19 @@ type engineVersion struct {
 
 type versionCatalog struct {
 	image  string          // image reference with the version as %s
+	env    string          // the image's environment variable with the engine's full version
 	legacy string          // the version of databases created before versions existed
 	list   []engineVersion // newest first; the stable one is the default
 }
 
 var engineVersions = map[string]versionCatalog{
-	"postgres": {image: "postgres:%s-alpine", legacy: "17", list: []engineVersion{
+	"postgres": {image: "postgres:%s-alpine", env: "PG_VERSION", legacy: "17", list: []engineVersion{
 		{"19", "latest", false}, {"18", "stable", false}, {"17", "", false}, {"16", "", false}, {"15", "", false},
 	}},
-	"mysql": {image: "mysql:%s", legacy: "8.4", list: []engineVersion{
+	"mysql": {image: "mysql:%s", env: "MYSQL_VERSION", legacy: "8.4", list: []engineVersion{
 		{"9.7", "latest", true}, {"8.4", "stable", true},
 	}},
-	"valkey": {image: "valkey/valkey:%s-alpine", legacy: "9.1", list: []engineVersion{
+	"valkey": {image: "valkey/valkey:%s-alpine", env: "VALKEY_VERSION", legacy: "9.1", list: []engineVersion{
 		{"9.2", "latest", false}, {"9.1", "stable", false}, {"9.0", "", false}, {"8.1", "", false}, {"8.0", "", false}, {"7.2", "", false},
 	}},
 }
@@ -82,8 +83,17 @@ func (r record) version() string {
 	return engineVersions[r.Engine].legacy
 }
 
-func (r record) image() string {
+// The image tag of the database's engine version, such as postgres:18-alpine.
+func (r record) imageTag() string {
 	return fmt.Sprintf(engineVersions[r.Engine].image, r.version())
+}
+
+// What Compose runs: the tag, pinned to the database's build once known.
+func (r record) image() string {
+	if r.Image != nil && r.Image.Digest != "" {
+		return r.imageTag() + "@" + r.Image.Digest
+	}
+	return r.imageTag()
 }
 
 // Where the data volume is mounted. From PostgreSQL 18 the official image

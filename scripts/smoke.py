@@ -1,6 +1,8 @@
 """Exercise the installed control plane and both real database engines."""
 
+import base64
 import datetime
+import hashlib
 import http.cookiejar
 import json
 import os
@@ -156,6 +158,15 @@ def exercise(engine, quotas):
         backup = api(f"instances/{name}/backups", "POST")
         assert backup.get("diskGiB", 0) == int(quotas)
         assert backup["bytes"] == len(api(f"backups/{backup['id']}/download")) > 0
+        # A restore drill opens the backup in a database of its own, asks it
+        # what it holds, and removes it again.
+        drill = api(f"instances/{name}/drill", "POST")
+        assert drill["ok"] and drill["backupId"] == backup["id"] and drill["detail"].startswith("Opened with "), drill
+        assert drill.get("keys" if engine == "valkey" else "tables") == 1, drill
+        assert not cli("docker", "ps", "-aq", "--filter", "label=io.openrds.drill=true"), "the drill database is gone"
+        assert next(b for b in api("backups") if b["id"] == backup["id"])["drill"]["ok"]
+        db = next(d for d in api("instances") if d["name"] == name)
+        assert db["restoreDrills"] and db["lastDrill"]["ok"] and db["lastDrill"]["backupId"] == backup["id"], db
         api(f"instances/{name}/stop", "POST")
         assert next(d for d in api("instances") if d["name"] == name)["status"] == "stopped"
         if quotas:
@@ -204,7 +215,7 @@ case "$message" in *"Disk quota exceeded"*|*"No space left on device"*) ;; *) ec
         assert read_value(engine, target) == "42"
         assert setting(engine, target, key) == value  # parameters travel with the snapshot
         mode = "1 GiB limit enforced and resized" if quotas else "unsupported caps refused; uncapped volume"
-        print(f"{engine}: provision, parameters, deferred modify, reboot, history, backup, protection, "
+        print(f"{engine}: provision, parameters, deferred modify, reboot, history, backup, restore drill, protection, "
               f"final snapshot and restore passed ({mode})", flush=True)
     finally:
         # Clean up only resources created by this run.
@@ -519,10 +530,138 @@ def wait_for(what, ok, seconds=90):
         time.sleep(2)
 
 
+def exercise_alarms(quotas):
+    """Metric alarms on a real database: the recommended set is on, a long
+    statement and memory use fire alarms of their own, which then resolve."""
+    rules = api("alarms")["rules"]
+    assert [r["id"] for r in rules[:6]] == ["cpu", "memory", "connections", "replica-lag", "disk", "long-query"], rules
+    name = "alarm-" + secrets.token_hex(4)
+    spec = {"name": name, "engine": "postgres", "port": free_port(), "memoryMiB": 256}
+    if quotas:
+        spec["diskGiB"] = 1
+    api("instances", "POST", spec)
+    added = []
+    try:
+        for rule in ({"metric": "memory", "threshold": 1, "minutes": 1, "severity": "critical", "databases": [name]},
+                     {"metric": "longQuery", "threshold": 5, "minutes": 1, "databases": [name]}):
+            added.append(api("alarms", "POST", rule)["id"])
+        c = api(f"instances/{name}/connection")
+        sleeper = subprocess.Popen(["docker", "run", "--rm", "--network", c["network"], "--env", "PGPASSWORD", "postgres:17-alpine",
+                                    "psql", "-XAt", "-h", c["networkHost"], "-U", c["user"], "-d", c["database"], "-c", "SELECT pg_sleep(40)"],
+                                   env={**os.environ, "PGPASSWORD": c["password"]}, stdout=subprocess.DEVNULL)
+
+        def firing():
+            db = next(d for d in api("instances") if d["name"] == name)
+            return {a["metric"]: a for a in db.get("alarms", [])}
+        now = wait_for("memory and long statement alarms to fire", lambda: len(firing()) == 2 and firing(), 180)
+        assert now["memory"]["severity"] == "critical" and now["memory"]["value"] > 1, now
+        assert now["longQuery"]["title"] == "Statement running over 5 s", now
+        sleeper.wait(timeout=120)
+        wait_for("the long statement alarm to resolve", lambda: set(firing()) == {"memory"}, 180)
+        events = [e["action"] for e in api(f"activity?name={name}&limit=50")["items"]]
+        for action in ("Alarm: Memory above 1%", "Alarm: Statement running over 5 s", "Alarm resolved: No statement running over 5 s"):
+            assert action in events, events
+        if quotas:
+            live = next(d for d in api("instances") if d["name"] == name)["live"]
+            assert 0 < live["diskUsed"] < live["diskSize"] <= 1 << 30, live
+        for rule in added:
+            api(f"alarms/{rule}", "DELETE")
+        added = []
+        assert not firing(), "a deleted alarm stops firing"
+    finally:
+        for rule in added:
+            api(f"alarms/{rule}", "DELETE")
+        api(f"instances/{name}", "DELETE")
+    print("alarms: recommended set on; memory and long statement alarms fired and resolved on a real database", flush=True)
+
+
+def image_id(ref):
+    found = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", ref], capture_output=True, text=True)
+    return found.stdout.strip() if found.returncode == 0 else ""
+
+
+def release(version):
+    return tuple(int(n) for n in version.split("."))
+
+
+def exercise_patches():
+    """Engine builds, maintenance windows and a real engine patch. The server
+    holds an older Valkey 9.0 release under its 9.0 tag, as if it downloaded
+    the tag a while ago; a check finds the newer release, which then applies.
+    A check downloads the tag of every database on the server, so it runs
+    only while this one is the only database: never pull a tag that someone
+    else's containers use."""
+    name, tag, older = "patch-" + secrets.token_hex(4), "valkey/valkey:9.0-alpine", "valkey/valkey:9.0.7-alpine"
+    had_tag, had_older = image_id(tag), image_id(older)
+    if not had_older:
+        cli("docker", "pull", "--quiet", older)
+    cli("docker", "tag", older, tag)
+    checked = False
+    try:
+        api("instances", "POST", {"name": name, "engine": "valkey", "version": "9.0", "port": free_port(), "memoryMiB": 128})
+        db = next(d for d in api("instances") if d["name"] == name)
+        assert db["autoPatch"] is True and db["maintenanceWindow"] == "sun:04:00-sun:04:30", db
+        assert db["build"]["version"] == "9.0.7" and db["build"]["digest"].startswith("sha256:"), db.get("build")
+        assert datetime.datetime.fromisoformat(db["nextMaintenanceAt"].replace("Z", "+00:00")).weekday() == 6, db["nextMaintenanceAt"]
+        try:
+            api(f"instances/{name}/modify", "POST", {"maintenanceWindow": "mon:01:00-mon:01:10"})
+            raise AssertionError("a ten-minute window is refused")
+        except RuntimeError as err:
+            assert "30 minutes to 24 hours" in str(err), err
+        api(f"instances/{name}/modify", "POST", {"maintenanceWindow": "Tue:23:30-Wed:00:30", "autoPatch": False})
+        db = next(d for d in api("instances") if d["name"] == name)
+        due = datetime.datetime.fromisoformat(db["nextMaintenanceAt"].replace("Z", "+00:00"))
+        assert db["maintenanceWindow"] == "tue:23:30-wed:00:30" and not db["autoPatch"] and (due.weekday(), due.hour, due.minute) == (1, 23, 30), db
+        assert not db.get("applied"), "a maintenance window needs no restart"
+        images = [i for s in api("patches")["servers"] for i in s["images"]]
+        assert any(i["image"] == tag and name in [x["name"] for x in i["databases"]] for i in images), images
+
+        others = sorted(d["name"] for d in api("instances") if d["name"] != name)
+        if others:
+            assert not os.environ.get("CI"), f"a check would download the tags of {others}"
+            print("patches: builds and windows passed; check skipped while other databases exist:", others, flush=True)
+            return
+        api("patches/check", "POST")
+        wait_for("the patch check", lambda: not api("patches")["checking"], 600)
+        checked = True
+        server = api("patches")["servers"][0]
+        assert not server.get("error"), server
+        db = next(d for d in api("instances") if d["name"] == name)
+        patch = db.get("patch")
+        assert patch and patch["kind"] == "version" and release(patch["available"]["version"]) > release("9.0.7") and not patch.get("scheduledAt"), db
+        api(f"instances/{name}/patch", "POST")
+        db = next(d for d in api("instances") if d["name"] == name)
+        assert db["build"] == patch["available"] and not db.get("patch") and db["status"] == "running", db
+        events = [e["action"] for e in api(f"activity?name={name}&limit=20")["items"]]
+        assert "Apply engine patch" in events, events
+        notes = [b.get("note", "") for b in api("backups") if b["name"] == name]
+        assert any(n.startswith("Before the patch to Valkey ") for n in notes), notes
+        assert image_id(older), "the older build keeps the tag someone pulled"
+        print("patches: builds, windows, a check and Valkey", patch["available"]["version"], "applied after a snapshot", flush=True)
+    finally:
+        for db in api("instances"):
+            if db["name"] == name:
+                api(f"instances/{name}", "DELETE")
+        if not checked:  # put the tag back as it was
+            if had_tag:
+                cli("docker", "tag", had_tag, tag)
+            else:
+                subprocess.run(["docker", "image", "rm", tag], capture_output=True)
+        if not had_older:
+            subprocess.run(["docker", "image", "rm", older], capture_output=True)
+
+
+def recovery_key(raw):
+    """A recovery key as OpenRDS writes one: the key and a checksum in base32."""
+    text = base64.b32encode(raw + hashlib.sha256(raw).digest()[:2]).decode().rstrip("=")
+    return "ORK1-" + "-".join(text[i:i + 5] for i in range(0, len(text), 5))
+
+
 def exercise_storage():
     """Off-server copies in an S3-compatible gateway that checks signatures."""
     suffix = secrets.token_hex(4)
     name, restored, gateway, bucket = f"s3-{suffix}", f"s3-{suffix}-restore", f"smoke-s3-{suffix}", "openrds-smoke"
+    sealed_restore = f"s3-{suffix}-sealed"
     pitr, rewound = f"pitr-{suffix}", f"pitr-{suffix}-at"
     mpitr, mrewound = f"mpitr-{suffix}", f"mpitr-{suffix}-at"
     control = cli("docker", "compose", "ps", "-q", "openrds")
@@ -569,9 +708,47 @@ def exercise_storage():
         api(f"backups/{backup['id']}", "DELETE")
         wait_for("the copy to be deleted", lambda: backup["id"] not in {b["id"] for b in api("storage/backups")}, 60)
 
+        # Encryption: copies are sealed before they leave, and a new server
+        # opens them only with the recovery key, which it then keeps using.
+        enc = api("storage/encryption", "POST", {})
+        assert enc["recoveryKey"].startswith("ORK1-") and len(enc["recoveryKey"].split("-")) == 12, enc
+        assert api("storage")["encryption"]["keyId"] == enc["keyId"]
+        sealed = api(f"instances/{name}/backups", "POST")
+        wait_for("the sealed copy", lambda: next(b for b in api("backups") if b["id"] == sealed["id"]).get("offsite", {}).get("keyId") == enc["keyId"])
+        head = subprocess.run(["docker", "exec", gateway, "head", "-c", "8", f"/tmp/{bucket}/smoke/{sealed['id']}/data"], capture_output=True, check=True).stdout
+        assert head == b"ORDSENC1", head
+        remote = {b["id"]: b for b in api("storage/backups")}
+        assert remote[sealed["id"]]["keyId"] == enc["keyId"] and remote[sealed["id"]]["keyKnown"], remote[sealed["id"]]
+        api("storage", "DELETE")
+        api(f"backups/{sealed['id']}", "DELETE")
+        cli("docker", "compose", "exec", "-T", "openrds", "rm", "-f", "/var/lib/openrds/backup-keys.json")  # the server is lost
+        api("storage", "PUT", settings)
+        remote = {b["id"]: b for b in api("storage/backups")}
+        assert remote[sealed["id"]]["keyId"] == enc["keyId"] and not remote[sealed["id"]].get("keyKnown"), remote[sealed["id"]]
+
+        def import_error(body):
+            try:
+                api(f"storage/backups/{sealed['id']}/import", "POST", body)
+            except RuntimeError as err:
+                return str(err)
+            raise AssertionError(f"imported with {body}")
+        assert '"recovery-key"' in import_error({}), "the key is asked for"
+        assert "is for key" in import_error({"recoveryKey": recovery_key(secrets.token_bytes(32))})
+        typo = enc["recoveryKey"][:6] + ("B" if enc["recoveryKey"][6] == "A" else "A") + enc["recoveryKey"][7:]
+        assert "typo" in import_error({"recoveryKey": typo})
+        typed = enc["recoveryKey"].lower().replace("-", " ")
+        imported = api(f"storage/backups/{sealed['id']}/import", "POST", {"recoveryKey": typed})
+        assert imported["bytes"] == sealed["bytes"] and "keyId" not in imported, imported
+        status = api("storage")
+        assert status["encryption"]["keyId"] == enc["keyId"] and status["encryption"].get("pasted"), status
+        api(f"backups/{sealed['id']}/restore", "POST", {"name": sealed_restore, "port": free_port()})
+        assert read_value("postgres", sealed_restore) == "42"
+
         # Point-in-time recovery after losing the server: the base backup and the WAL come back from storage.
         api("instances", "POST", {"name": pitr, "engine": "postgres", "port": free_port(), "memoryMiB": 256, "backupRetentionDays": 1, "pitr": True})
         base = wait_for("the first base backup", lambda: next((b for b in api("backups") if b["name"] == pitr and b.get("format") == "physical"), None), 180)
+        drill = api(f"backups/{base['id']}/drill", "POST")
+        assert drill["ok"] and drill["backupId"] == base["id"] and drill["detail"].startswith("Opened with "), drill
         write_value("postgres", pitr)
         time.sleep(2)
         target = datetime.datetime.now(datetime.timezone.utc)
@@ -611,17 +788,19 @@ def exercise_storage():
         api(f"storage/backups/{base['id']}/import", "POST")
         api(f"backups/{base['id']}/restore", "POST", {"name": mrewound, "port": free_port(), "targetTime": target.isoformat()})
         assert read_value("mysql", mrewound) == "42", "the MySQL value as it was at the target, before the update"
-        print("storage: signed copies, import after loss, restore, mirrored deletes and point-in-time recovery from storage for PostgreSQL and MySQL passed", flush=True)
+        print("storage: signed copies, import after loss, restore, mirrored deletes, encryption with a recovery key on a new server, "
+              "a restore drill of a base backup and point-in-time recovery from encrypted storage for PostgreSQL and MySQL passed", flush=True)
     finally:
         try:
             api("storage", "DELETE")
         except RuntimeError:
             pass
+        subprocess.run(["docker", "compose", "exec", "-T", "openrds", "rm", "-f", "/var/lib/openrds/backup-keys.json"], capture_output=True)
         for db in api("instances"):
-            if db["name"] in (name, restored, pitr, rewound, mpitr, mrewound):
+            if db["name"] in (name, restored, sealed_restore, pitr, rewound, mpitr, mrewound):
                 api(f"instances/{db['name']}", "DELETE")
         for b in api("backups"):
-            if b["name"] in (name, restored, pitr, rewound, mpitr, mrewound):
+            if b["name"] in (name, restored, sealed_restore, pitr, rewound, mpitr, mrewound):
                 api(f"backups/{b['id']}", "DELETE")
         subprocess.run(["docker", "rm", "-f", gateway], capture_output=True)
 
@@ -834,6 +1013,7 @@ def exercise_updates():
 if __name__ == "__main__":
     exercise_accounts()
     exercise_updates()
+    exercise_patches()
     host = api("host")
     assert host["cpus"] > 0 and host["memoryBytes"] > 0
     quota = host["volumeQuota"]["state"]
@@ -843,6 +1023,7 @@ if __name__ == "__main__":
     for database_engine in ("postgres", "mysql", "valkey"):
         exercise_security(database_engine)
     exercise_pooler()
+    exercise_alarms(quota == "supported")
     for database_engine in ("postgres", "mysql", "valkey"):
         exercise_replicas(database_engine)
     for database_engine in ("postgres", "mysql", "valkey"):

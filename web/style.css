@@ -1361,3 +1361,30 @@ dialog.modal.confirm-dialog { width: min(440px, calc(100% - 24px)) }
   .settings-nav a { flex: none; min-height: 34px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface) }
   .settings-nav a[aria-current="page"] { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); background: var(--accent-soft) }
 }
+
+/* ---------- metric alarms */
+.alarm-line { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.alarm-line .icon { width: 13px; height: 13px; flex: none }
+.alarm-line.warn { color: var(--warn) } .alarm-line.critical { color: var(--critical) }
+.field .threshold { flex-wrap: nowrap }
+.field .threshold input.num { width: 8rem; flex: none }
+.field .threshold select { width: auto; flex: none }
+.threshold .unit { color: var(--muted); font-weight: 600 }
+.scope-choice { border: 0; padding: 0; margin: 0; display: grid; gap: 8px }
+.scope-choice .row { gap: 18px; flex-wrap: wrap }
+.pick-list { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0; max-height: 13rem; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px 14px }
+
+/* ---------- engine patches and maintenance */
+.form-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+@media (max-width: 640px) { .form-grid.cols-3 { grid-template-columns: minmax(0, 1fr) } }
+.patch-note { display: inline-flex; align-items: flex-start; gap: 5px; color: var(--info); font-weight: 600 }
+.patch-note .icon { width: 14px; height: 14px; flex: none; margin-top: 2px }
+
+/* ---------- restore drills and backup encryption */
+.drill-line { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0 4px }
+.drill-line .status { font-size: inherit; align-self: center }
+.drill-line .status .icon { width: 14px; height: 14px }
+.key-reveal { display: grid; gap: 12px }
+.key-reveal .code pre { font-size: 15px; letter-spacing: .02em; white-space: pre-wrap; word-break: break-all }
+.recovery-input { width: 100%; font-family: var(--mono); font-size: 14px; resize: vertical; min-height: 64px }
+.enc-state { display: inline-flex; align-items: center; gap: 6px }

@@ -4,6 +4,14 @@ import { h, icon, engineLogo, panel, empty, status, statusOf, bytes, mib, plural
 import { state, subscribe, can, go } from "./store.mjs";
 import { cpuShare } from "./databases.mjs";
 import { preferEngine } from "./forms.mjs";
+import { alarmValue } from "./alarms.mjs";
+import { patchReady, buildName, builtOn } from "./patches.mjs";
+
+// "PostgreSQL 18.7 is ready. It runs PostgreSQL 18.6.", or for a rebuild, the build it replaces.
+function patchContext(d) {
+  const now = d.patch.kind === "version" ? `It runs ${buildName(d)}.` : d.build?.builtAt ? `It runs the build from ${builtOn(d.build)}.` : "";
+  return `${patchReady(d)} ${now}`.trim();
+}
 
 const CARDS = 6;
 const ENGINES = [
@@ -40,6 +48,11 @@ function recommendations(dbs, now, host) {
   for (const d of dbs.filter(d => needsAttention(d) && d.status !== "unreachable")) {
     add("critical", `${d.name} needs attention`, d.pendingRestore ? "Restore didn’t finish." : `Status: ${d.status}.`, `#/databases/${d.name}/logs`, "Open logs");
   }
+  const firing = dbs.flatMap(d => (d.alarms || []).map(a => ({ d, a })));
+  firing.sort((x, y) => (y.a.severity === "critical") - (x.a.severity === "critical"));
+  for (const { d, a } of firing) {
+    add(a.severity === "critical" ? "critical" : "warn", `${d.name}: ${a.title}`, `Averaging ${alarmValue(a)} · firing for ${ago(a.since, now).replace(/ ago$/, "")}.`, `#/databases/${d.name}/monitoring`, "Monitoring");
+  }
   for (const d of dbs.filter(d => d.backupRetentionDays && isRunning(d))) {
     const last = d.latestBackupAt ? Date.parse(d.latestBackupAt) : 0;
     if (now - Math.max(last, Date.parse(d.createdAt)) > (d.backupIntervalHours || 24) * 3600000 + 2 * 3600000) {
@@ -51,7 +64,14 @@ function recommendations(dbs, now, host) {
     add("warn", `Backups off for ${plural(unprotected.length, "database")}`, unprotected.slice(0, 4).map(d => d.name).join(", ") + (unprotected.length > 4 ? "…" : ""),
       unprotected.length === 1 ? `#/databases/${unprotected[0].name}/modify` : "#/backups/schedules", unprotected.length === 1 ? "Turn on" : "Review");
   }
+  for (const d of dbs.filter(d => d.lastDrill && !d.lastDrill.ok)) {
+    add("warn", `${d.name}: a backup didn’t restore`, `Restore drill ${ago(d.lastDrill.at, now)}: ${d.lastDrill.detail}`, `#/databases/${d.name}/backups`, "Review");
+  }
   for (const d of dbs.filter(d => d.applied)) add("info", `${d.name} needs a restart`, "To apply new settings.", `#/databases/${d.name}/configuration`, "Review");
+  const ready = dbs.filter(d => d.patch && !d.autoPatch); // automatic ones apply in their window
+  if (ready.length === 1) add("info", `Engine patch ready for ${ready[0].name}`, patchContext(ready[0]), `#/databases/${ready[0].name}/configuration`, "Review");
+  else if (ready.length) add("info", `Engine patches ready for ${plural(ready.length, "database")}`, ready.slice(0, 4).map(d => d.name).join(", ") + (ready.length > 4 ? "…" : ""),
+    can("admin") ? "#/settings/updates" : `#/databases/${ready[0].name}/configuration`, "Review");
   const prod = dbs.filter(d => !d.deletionProtection && Object.entries(d.tags || {}).some(([k, v]) => /^env(ironment)?$/i.test(k) && /^prod(uction)?$/i.test(v)));
   for (const d of prod) add("info", `Protect ${d.name} from deletion`, "Tagged production.", `#/databases/${d.name}/backups`, "Turn on");
   for (const d of dbs.filter(d => d.publicAccess)) {
@@ -66,6 +86,7 @@ function recommendations(dbs, now, host) {
   if (dbs.length && state.storage && !state.storage.enabled) add("info", "Backups are only on this server", "Copy them to S3-compatible storage.", "#/settings/backup-storage", "Set up");
   if (dbs.length && can("admin") && host && !host.notificationChannels) add("info", "No one gets alerts", "Send problems to Slack, Telegram or email.", "#/settings/notifications", "Set up");
   if (can("admin") && host?.update?.behind && !host.update.running) add("info", "A new version of OpenRDS is out", `${plural(host.update.behind, "change")} since yours.`, "#/settings/updates", "Review");
+  if (state.storage?.enabled && !state.storage.encryption && can("admin")) add("info", "Backup copies aren’t encrypted", "Anyone who can read the bucket can read them.", "#/settings/backup-storage", "Turn on");
   if (state.storage?.failed) add("warn", `${plural(state.storage.failed, "backup")} not copied to storage`, state.storage.lastError || "Copies failed.", "#/settings/backup-storage", "Review");
   const uncapped = dbs.filter(d => isLive(d) && !d.memoryMiB);
   if (uncapped.length) add("info", `${plural(uncapped.length, "database")} without a memory limit`, "One could slow the others.", uncapped.length === 1 ? `#/databases/${uncapped[0].name}/modify` : "#/databases", "Review");
@@ -151,7 +172,7 @@ export function dashboardView() {
         row("db", "Databases", `${up} of ${dbs.length} running`, "#/databases"),
         row("camera", "Snapshots", snapshots ? `${snapshots.count.toLocaleString()} · ${bytes(snapshots.bytes)}` : "—", "#/backups/snapshots"),
         row("history", "Automated backups", `${scheduled} of ${dbs.length} on`, "#/backups/schedules"),
-        row("cloud", "Backup storage", state.storage?.enabled ? `${state.storage.copied} copied` : "Off", "#/settings/backup-storage"),
+        row("cloud", "Backup storage", state.storage?.enabled ? `${state.storage.copied} copied${state.storage.encryption ? " · encrypted" : ""}` : "Off", "#/settings/backup-storage"),
         (state.servers || []).length > 1 ? row("host", "Servers", `${state.servers.filter(s => s.reachable).length} of ${state.servers.length} reachable`, "#/servers") : null),
       (state.servers || []).length > 1 ? h("div", { class: "cap" }, state.servers.filter(s => s.info).map(s =>
         line(`${s.name} memory`, `${bytes(s.allocatedMemoryMiB * 1048576)} of ${bytes(s.info.memoryBytes)}`, s.allocatedMemoryMiB * 1048576 / s.info.memoryBytes)))

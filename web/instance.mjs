@@ -10,7 +10,10 @@ import { tagEditor } from "./forms.mjs";
 import { connectivityPanel, firewallPanel, usersTab } from "./security.mjs";
 import { insightsTab, ENGINE_TERMS } from "./insights.mjs";
 import { poolerPanel } from "./pooler.mjs";
-import { settingsPanel, editParameters, editBackups, restoreToTime, PITR_ENGINES } from "./settings.mjs";
+import { alarmValue } from "./alarms.mjs";
+import { settingsPanel, editParameters, editBackups, restoreToTime, applyPatch, PITR_ENGINES } from "./settings.mjs";
+import { patchReady } from "./patches.mjs";
+import { drillSummary, testRestore } from "./drills.mjs";
 import { replicationPanel, lagLabel, replicationChip } from "./replicas.mjs";
 import { multiServer, serverLabel, serverOf } from "./servers.mjs";
 import { moveDatabase, moveBlocker, moveProgress } from "./move.mjs";
@@ -74,6 +77,17 @@ function monitoringTab(d) {
       series: [{ label: "Hit ratio", cls: "s1", value: p => p.db.hit }], format: v => `${v.toFixed(1)}%`, axisFormat: v => `${v}%`, domainMax: () => 100,
       empty: "No reads in this range yet." }, pts => pts.filter(p => p.db && p.db.hit != null)),
   );
+  if (d.engine !== "valkey") {
+    charts.push(engineChart({ title: "Longest running statement", subtitle: "How long the longest statement had run at each reading",
+      series: [{ label: "Longest", cls: "s1", value: p => p.db.longest }], format: lagLabel, axisFormat: v => `${v}s`,
+      empty: "No readings yet." }, pts => pts.filter(p => p.db && p.db.longest != null)));
+  }
+  if (d.diskGiB) {
+    const size = d.diskGiB * 1073741824;
+    charts.push(engineChart({ title: "Data volume used", subtitle: `Of its ${d.diskGiB} GiB, read every 5 minutes`,
+      series: [{ label: "Used", cls: "s1", value: p => p.diskUsed }], format: bytes, binary: true, floor: 1048576,
+      domainMax: () => size, reference: { value: size, label: `Size ${d.diskGiB} GiB` }, empty: "No readings yet." }, pts => pts.filter(p => p.diskSize)));
+  }
   if (d.replicaOf && d.engine !== "valkey") {
     charts.push(engineChart({ title: "Replica lag", subtitle: `Seconds behind ${d.replicaOf}`,
       series: [{ label: "Lag", cls: "s1", value: p => p.db.lag }], format: lagLabel, axisFormat: v => `${v}s`,
@@ -211,7 +225,7 @@ function backupsTab(d) {
       const page = await api(`backups?${query({ name: cur.name, since: cur.createdAt, sort: ui.sort.key, order: ui.sort.dir, offset: ui.offset, limit: 20 })}`);
       if (mine !== seq) return;
       if (page.offset > 0 && page.offset >= page.total) { ui.offset = Math.max(0, Math.floor((page.total - 1) / 20) * 20); load(); return; }
-      list.replaceChildren(page.items.length ? backupTable(page.items, { showInstance: false, sort: ui.sort, onSort: (key) => {
+      list.replaceChildren(page.items.length ? backupTable(page.items, { showInstance: false, sort: ui.sort, onChange: load, onSort: (key) => {
         ui.sort = { key, dir: ui.sort.key === key && ui.sort.dir === "asc" ? "desc" : "asc" };
         ui.offset = 0;
         list.replaceChildren(empty("camera", "Loading backups…", "")); // not the old order meanwhile
@@ -238,6 +252,9 @@ function backupsTab(d) {
   }), "small");
   const snap = btn([icon("camera"), "Take snapshot"], () => takeSnapshot(d), "small primary");
   snap.disabled = d.busy || !isRunning(d);
+  // A test restore runs beside the database, so only a backup is needed.
+  const testButton = btn([icon("check"), "Test restore"], () => testRestore(d, load), "small");
+  testButton.disabled = !d.latestBackupAt;
   const on = d.backupRetentionDays > 0;
   const el = h("div", { class: "stack-gap" },
     infoPanel("Maintenance & backups", [
@@ -247,9 +264,10 @@ function backupsTab(d) {
         ["Next automated backup", d.nextBackupAt ? `${when(d.nextBackupAt)} (${ago(d.nextBackupAt)})` : "—"],
         ...(PITR_ENGINES.includes(d.engine) && !d.replicaOf ? [["Point-in-time recovery", !d.pitr ? "Off" : d.recovery?.earliest
           ? h("span", null, `${when(d.recovery.earliest)} – ${when(d.recovery.latest)}`) : h("span", { class: "muted" }, "Starting: the first base backup is on its way")]] : [])]],
-      ["Protection", [["Deletion protection", h("span", { class: "row tight" }, d.deletionProtection ? "On" : "Off", can("operator") ? toggle : null)]]],
+      ["Protection", [["Deletion protection", h("span", { class: "row tight" }, d.deletionProtection ? "On" : "Off", can("operator") ? toggle : null)],
+        ["Restore drills", drillSummary(d)]]],
     ], { actions: can("operator") ? [editButton(d, [icon("edit"), "Change"], () => editBackups(d)), snap,
-      d.recovery?.earliest ? editButton(d, [icon("restore"), "Restore to point in time"], () => restoreToTime(d)) : null].filter(Boolean) : [] }),
+      d.recovery?.earliest ? editButton(d, [icon("restore"), "Restore to point in time"], () => restoreToTime(d)) : null, testButton].filter(Boolean) : [] }),
     panel("Snapshots and backups", { description: "Restoring creates a new database." }, list, pages));
   load();
   return { el, update: render };
@@ -401,12 +419,14 @@ const SIGNATURE = {
     d.privateAccess, d.privateHost, d.privateFirewall, d.serverName, (state.servers || []).map(s => [s.id, s.privateAddress, s.publicAddress]),
     d.replicaOf, (d.replicas || []).map(n => [n, instance(n)?.replication?.state, instance(n)?.replication?.lagSeconds, instance(n)?.port]), state.me?.role]),
   users: d => JSON.stringify([d.status, d.busy, d.users, d.tlsReady, d.requireTLS, d.port, d.replicaOf, state.me?.role]),
-  monitoring: d => JSON.stringify([d.cpus, d.memoryMiB, d.replicaOf, state.host?.cpus]),
+  monitoring: d => JSON.stringify([d.cpus, d.memoryMiB, d.diskGiB, d.replicaOf, state.host?.cpus]),
   insights: d => JSON.stringify([d.status, d.pendingRestore, state.me?.role]),
   logs: () => "",
   configuration: d => JSON.stringify([d.version, d.pitr, d.replicaOf, d.replicas, d.status, d.busy, d.pendingRestore, d.cpus, d.memoryMiB, d.diskGiB, d.port, d.parameters, d.applied, d.deletionProtection,
-    d.requireTLS, d.tlsReady, d.backupRetentionDays, d.backupWindow, d.backupIntervalHours, d.users, d.tags, state.me?.role]),
-  backups: d => JSON.stringify([d.busy, d.status, d.deletionProtection, d.backupRetentionDays, d.backupWindow, d.backupIntervalHours, d.latestBackupAt, d.nextBackupAt, d.pitr, d.recovery]),
+    d.requireTLS, d.tlsReady, d.backupRetentionDays, d.backupWindow, d.backupIntervalHours, d.users, d.tags, state.me?.role,
+    d.build, d.patch, d.maintenanceWindow, d.autoPatch, (d.replicas || []).map(n => instance(n)?.patch?.available?.digest), d.restoreDrills, d.lastDrill, d.latestBackupAt]),
+  backups: d => JSON.stringify([d.busy, d.status, d.deletionProtection, d.backupRetentionDays, d.backupWindow, d.backupIntervalHours, d.latestBackupAt, d.nextBackupAt, d.pitr, d.recovery,
+    d.restoreDrills, d.lastDrill]),
 };
 
 function factsStrip(d) {
@@ -431,6 +451,21 @@ function banners(d) {
   if (d.status === "unhealthy" && !d.busy) out.push(alertBox("Health check failing. Check the logs.", "error"));
   if (d.status === "not provisioned" && !d.busy) out.push(alertBox("The container is missing. Use Actions → Start to retry, or delete it.", "warn"));
   if (d.status === "unreachable") out.push(alertBox(`Can’t reach ${serverLabel(d)} over SSH. ${d.name} may still run, but it can’t be managed or backed up. See Servers.`, "warn"));
+  for (const a of d.alarms || []) {
+    out.push(alertBox(`Alarm: ${a.title}. It averages ${alarmValue(a)}, firing since ${clock(a.since)}. `, a.severity === "critical" ? "error" : "warn",
+      h("a", { href: `#/databases/${d.name}/monitoring` }, "Monitoring"), " · ", h("a", { href: "#/settings/alarms" }, "Alarms")));
+  }
+  if (d.patch && !d.autoPatch && !d.busy) { // with automatic patching on, the Settings tab says when it applies
+    const apply = can("operator") ? btn([icon("download"), "Apply patch"], () => applyPatch(d), "small") : null;
+    if (apply) apply.disabled = !isLive(d) || d.pendingRestore;
+    out.push(alertBox(`${patchReady(d)} `, "info", h("a", { href: `#/databases/${d.name}/configuration` }, "Maintenance"), " ", apply));
+  }
+  const drill = d.lastDrill;
+  if (drill && !drill.ok) {
+    const again = can("operator") ? btn([icon("refresh"), "Test again"], () => testRestore(d), "small") : null;
+    out.push(alertBox(`The latest restore drill failed, ${ago(drill.at)}: ${drill.detail} `, "warn",
+      h("a", { href: `#/databases/${d.name}/backups` }, "Backups"), " ", again));
+  }
   const rs = d.replication;
   if (d.replicaOf && !d.busy && !d.pendingRestore && (rs?.state === "broken" || rs?.state === "connecting")) {
     out.push(alertBox(`${rs.state === "broken" ? "Not replicating" : "Not receiving changes"} from ${d.replicaOf}.${rs.detail ? ` ${rs.detail}` : ""}`, rs.state === "broken" ? "error" : "warn"));
@@ -513,7 +548,8 @@ export async function instanceView(name, tab = "overview") {
           : h("div", { class: "page-actions" }, lead, h("span", { class: "chip neutral", title: "Viewers can look but not change." }, icon("eye"), "Read only")),
         factsStrip(d));
     }
-    const bsig = JSON.stringify([d.busy, d.pendingRestore, d.status, d.applied, d.cpus, d.memoryMiB, d.parameters, d.replication?.state, d.replication?.detail, d.move, d.serverName]);
+    const bsig = JSON.stringify([d.busy, d.pendingRestore, d.status, d.applied, d.cpus, d.memoryMiB, d.parameters, d.replication?.state, d.replication?.detail, d.move, d.serverName,
+      (d.alarms || []).map(a => [a.rule, a.title, a.since, alarmValue(a)]), d.patch, d.autoPatch, d.lastDrill, state.me?.role]);
     if (bsig !== bannerSig) { bannerSig = bsig; alerts.replaceChildren(...banners(d)); }
     if (!current) { setTab(currentKey || tab); return; }
     if (SIGNATURE[currentKey](d) !== currentSig) setTab(currentKey);

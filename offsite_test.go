@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -207,14 +209,14 @@ func TestBackupsAreCopiedImportedAndDeletedInStorage(t *testing.T) {
 	if err != nil || len(remote) != 1 || remote[0].ID != b.ID || remote[0].Local {
 		t.Fatalf("remote: %+v %v", remote, err)
 	}
-	imported, err := m.importBackup(ctx, b.ID)
+	imported, err := m.importBackup(ctx, b.ID, "")
 	if err != nil || imported.Kind != "manual" || imported.Expires != nil {
 		t.Fatalf("import: %+v %v", imported, err)
 	}
 	if again, _ := os.ReadFile(filepath.Join(m.backupDir(), b.ID, "data")); !bytes.Equal(again, data) {
 		t.Fatal("the imported data differs")
 	}
-	if _, err := m.importBackup(ctx, b.ID); status(err) != 409 {
+	if _, err := m.importBackup(ctx, b.ID, ""); status(err) != 409 {
 		t.Fatal("importing twice must be refused")
 	}
 
@@ -289,5 +291,135 @@ func TestStorageSettingsAreChecked(t *testing.T) {
 	keep.SecretKey = ""
 	if cfg, err := m.checkOffsite(keep); err != nil || cfg.SecretKey != "kept-secret" {
 		t.Fatal("an empty secret must keep the saved one")
+	}
+}
+
+func TestEncryptedCopiesOpenOnlyWithTheirRecoveryKey(t *testing.T) {
+	store, srv := newFakeS3(t)
+	f := newFakeDocker()
+	m := testManager(t, f.run)
+	ctx := t.Context()
+	if err := m.provision(ctx, instanceSpec{Name: "orders", Engine: "postgres", Port: 15432}, nil); err != nil {
+		t.Fatal(err)
+	}
+	b, err := m.makeBackup(ctx, "orders", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.encryptCopies(ctx, ""); status(err) != 409 {
+		t.Fatalf("encryption needs storage: %v", err)
+	}
+	if err := m.saveOffsite(ctx, storageConfig(srv.URL)); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := m.loadOffsite()
+	copiedWith := func(key string) func() bool {
+		return func() bool {
+			m.syncOffsite()
+			got, _ := m.backup(b.ID)
+			return got.Offsite.current(key)
+		}
+	}
+	eventually(t, "the unencrypted copy", copiedWith(""))
+	storeBinlog(t, m, "abc", "binlog.000007", time.Now().UTC(), bytes.Repeat([]byte("binlog event\n"), 9000))
+	m.syncOffsite()
+
+	// Turning encryption on makes every copy again, sealed with the new key.
+	id, text, err := m.encryptCopies(ctx, "")
+	if err != nil || len(id) != 16 || !strings.HasPrefix(text, "ORK1-") {
+		t.Fatalf("encryption on: %q %q %v", id, text, err)
+	}
+	if v, _ := m.offsiteStatus(false); v.Encryption == nil || v.Encryption.KeyID != id || v.Copied != 0 || v.Pending != 1 {
+		t.Fatalf("until the copy is made again it waits: %+v", v)
+	}
+	eventually(t, "the sealed copy", copiedWith(id))
+	data, _ := os.ReadFile(filepath.Join(m.backupDir(), b.ID, "data"))
+	sealed := store.objects[cfg.Prefix+b.ID+"/data"]
+	if !isSealed(sealed) || int64(len(sealed)) != sealedSize(int64(len(data))) || bytes.Contains(sealed, data[:min(len(data), 32)]) {
+		t.Fatalf("storage holds the data unsealed: %q…", sealed[:min(len(sealed), 40)])
+	}
+	if !strings.Contains(string(store.objects[cfg.Prefix+b.ID+"/meta.json"]), `"keyId": "`+id+`"`) {
+		t.Fatal("the metadata names the key")
+	}
+	logs := store.keys(cfg.Prefix + "wal/abc/")
+	if len(logs) != 1 || !isSealed(store.objects[logs[0]]) {
+		t.Fatalf("logs are sealed too: %v", logs)
+	}
+	if v, _ := m.offsiteStatus(false); v.Copied != 1 || v.Pending != 0 {
+		t.Fatalf("status: %+v", v)
+	}
+	// A log read back from storage is the file that went up.
+	files, _ := m.walFiles("abc")
+	want, _ := os.ReadFile(filepath.Join(m.walDir("abc"), files[0].Stored))
+	os.Remove(filepath.Join(m.walDir("abc"), files[0].Stored))
+	all, openLog, err := m.storedLogs(ctx, "abc")
+	if err != nil || len(all) != 1 {
+		t.Fatalf("stored logs: %v %v", all, err)
+	}
+	body, size, err := openLog(all[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(body)
+	body.Close()
+	if !bytes.Equal(got, want) || size != int64(len(want)) {
+		t.Fatalf("the log read back: %d bytes, said %d, want %d", len(got), size, len(want))
+	}
+
+	// A new server: no library, no keys. The copy is listed and needs its key.
+	os.RemoveAll(filepath.Join(m.backupDir(), b.ID))
+	os.Remove(m.keyringPath())
+	remote, err := m.remoteBackups(ctx)
+	if err != nil || len(remote) != 1 || remote[0].KeyID != id || remote[0].KeyKnown {
+		t.Fatalf("remote: %+v %v", remote, err)
+	}
+	var p *problem
+	if _, err := m.importBackup(ctx, b.ID, ""); !errors.As(err, &p) || p.status != 409 || p.code != "recovery-key" {
+		t.Fatalf("without the key: %v", err)
+	}
+	otherKey := make([]byte, 32)
+	if _, err := m.importBackup(ctx, b.ID, recoveryKey(otherKey)); status(err) != 409 || !strings.Contains(err.Error(), "is for key") {
+		t.Fatalf("another recovery key: %v", err)
+	}
+	typo := strings.Replace(text, text[6:7], map[bool]string{true: "B", false: "A"}[text[6] == 'A'], 1)
+	if _, err := m.importBackup(ctx, b.ID, typo); status(err) != 400 {
+		t.Fatalf("a typo: %v", err)
+	}
+	imported, err := m.importBackup(ctx, b.ID, strings.ToLower(text))
+	if err != nil || imported.KeyID != "" || imported.Offsite == nil || imported.Offsite.KeyID != id {
+		t.Fatalf("import: %+v %v", imported, err)
+	}
+	if again, _ := os.ReadFile(filepath.Join(m.backupDir(), b.ID, "data")); !bytes.Equal(again, data) {
+		t.Fatal("the imported data differs")
+	}
+	// A server that encrypted nothing takes over the key, so the copy it
+	// imported is not uploaded again unencrypted.
+	if k, _ := m.readKeyring(); k.Active != id || k.find(id) == nil || !k.find(id).Pasted {
+		t.Fatalf("the pasted key seals copies from now on: %+v", k)
+	}
+	if v, _ := m.offsiteStatus(false); v.Encryption == nil || !v.Encryption.Pasted || v.Copied != 1 || v.Pending != 0 {
+		t.Fatalf("the imported copy is current: %+v", v)
+	}
+	items, _ := m.readActivity()
+	if !slices.ContainsFunc(items, func(e event) bool {
+		return e.Action == "Turn on backup encryption" && strings.Contains(e.Detail, "from the recovery key")
+	}) {
+		t.Fatalf("the activity says encryption came on: %+v", items)
+	}
+
+	// Encrypting with the kept key gives no new recovery key; turning it
+	// off makes copies again unencrypted, and the key stays.
+	if again, text2, err := m.encryptCopies(ctx, text); err != nil || again != id || text2 != "" {
+		t.Fatalf("with the kept key: %q %q %v", again, text2, err)
+	}
+	if err := m.stopEncrypting(ctx); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the unencrypted copy again", copiedWith(""))
+	if v, _ := m.offsiteStatus(false); v.Encryption != nil {
+		t.Fatalf("status: %+v", v)
+	}
+	if !bytes.Equal(store.objects[cfg.Prefix+b.ID+"/data"], data) || m.keyFor(id) == nil {
+		t.Fatal("copies are made again unencrypted, and the key stays")
 	}
 }

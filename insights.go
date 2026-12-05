@@ -27,9 +27,10 @@ import (
 type dbSample struct {
 	at                      time.Time
 	conns, active, maxConns int
-	ops                     uint64 // transactions (PostgreSQL), statements (MySQL) or commands (Valkey)
-	hits, misses            uint64 // reads served from memory, and reads that missed it
-	activeKnown             bool   // Valkey has no equivalent of running statements
+	ops                     uint64  // transactions (PostgreSQL), statements (MySQL) or commands (Valkey)
+	hits, misses            uint64  // reads served from memory, and reads that missed it
+	activeKnown             bool    // Valkey has no equivalent of running statements
+	longest                 float64 // seconds the longest running statement has run, when activeKnown
 	lag                     *float64
 }
 
@@ -38,9 +39,10 @@ type dbPoint struct {
 	Conns    float64  `json:"conns"`
 	Active   *float64 `json:"active,omitempty"`
 	MaxConns int      `json:"maxConns,omitempty"`
-	Ops      float64  `json:"ops"`           // per second
-	Hit      *float64 `json:"hit,omitempty"` // percent of reads served from memory, when there were reads
-	Lag      *float64 `json:"lag,omitempty"` // read replicas: seconds behind the source
+	Ops      float64  `json:"ops"`               // per second
+	Hit      *float64 `json:"hit,omitempty"`     // percent of reads served from memory, when there were reads
+	Lag      *float64 `json:"lag,omitempty"`     // read replicas: seconds behind the source
+	Longest  *float64 `json:"longest,omitempty"` // seconds the longest running statement has run
 }
 
 const (
@@ -54,7 +56,9 @@ const pgSampleSQL = `SELECT /* openrds */
   (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend') - 1,
   (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND state = 'active') - 1,
   current_setting('max_connections'),
-  sum(xact_commit + xact_rollback), sum(blks_hit), sum(blks_read)
+  sum(xact_commit + xact_rollback), sum(blks_hit), sum(blks_read),
+  (SELECT coalesce(max(greatest(extract(epoch FROM clock_timestamp() - query_start), 0)), 0) FROM pg_stat_activity
+    WHERE backend_type = 'client backend' AND state = 'active' AND pid <> pg_backend_pid())
 FROM pg_stat_database;
 `
 
@@ -65,6 +69,8 @@ const mysqlSampleSQL = `SHOW GLOBAL STATUS WHERE Variable_name IN
 SELECT 'max_connections', @@max_connections;
 SELECT 'active', COUNT(*) FROM information_schema.PROCESSLIST
   WHERE COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump') AND USER <> 'system user' AND ID <> CONNECTION_ID();
+SELECT 'longest', COALESCE(MAX(TIME), 0) FROM information_schema.PROCESSLIST
+  WHERE COMMAND = 'Query' AND USER <> 'system user' AND ID <> CONNECTION_ID();
 `
 
 // Run the engine's client in a container with input on stdin, so passwords
@@ -106,10 +112,11 @@ func (m *manager) sampleEngine(ctx context.Context, r record, container string) 
 		}
 		f := strings.Split(strings.TrimSpace(out), "|")
 		n, ok := uint64s(f...)
-		if len(f) != 6 || !ok {
+		if len(f) != 7 || !ok {
 			return nil, fmt.Errorf("unexpected PostgreSQL reading %q", out)
 		}
 		s.conns, s.active, s.maxConns, s.ops, s.hits, s.misses = int(n[0]), int(n[1]), int(n[2]), n[3], n[4], n[5]
+		s.longest, _ = strconv.ParseFloat(strings.TrimSpace(f[6]), 64)
 		s.activeKnown = true
 	case "mysql":
 		out, err := m.engineClient(ctx, r, container, mysqlClient, mysqlSampleSQL)
@@ -130,6 +137,7 @@ func (m *manager) sampleEngine(ctx context.Context, r record, container string) 
 		requests, reads := v["innodb_buffer_pool_read_requests"], v["innodb_buffer_pool_reads"]
 		s.conns, s.active, s.maxConns = int(max(v["threads_connected"], 1)-1), int(v["active"]), int(v["max_connections"])
 		s.ops, s.hits, s.misses = v["questions"], requests-min(reads, requests), reads
+		s.longest = float64(v["longest"])
 		s.activeKnown = true
 	case "valkey":
 		out, err := m.engineClient(ctx, r, container, valkeyClient, r.Password+"\nINFO\n")
@@ -159,8 +167,8 @@ func (m *manager) sampleEngine(ctx context.Context, r record, container string) 
 func engineRates(prev, cur *dbSample) *dbPoint {
 	p := &dbPoint{Conns: float64(cur.conns), MaxConns: cur.maxConns, Lag: cur.lag}
 	if cur.activeKnown {
-		a := float64(max(cur.active, 0))
-		p.Active = &a
+		a, longest := float64(max(cur.active, 0)), cur.longest
+		p.Active, p.Longest = &a, &longest
 	}
 	if prev == nil {
 		return p

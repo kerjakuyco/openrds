@@ -5,11 +5,12 @@ import { state, can } from "./store.mjs";
 
 const SECTIONS = [
   { key: "storage", path: "backup-storage", label: "Backup storage", icon: "cloud", group: "Workspace", keywords: "s3 offsite copy bucket" },
+  { key: "alarms", path: "alarms", label: "Alarms", icon: "bell", group: "Workspace", keywords: "thresholds cpu memory connections lag disk metrics" },
   { key: "notifications", path: "notifications", label: "Notifications", icon: "alert", group: "Workspace", admin: true, keywords: "alerts slack telegram email webhook" },
   { key: "users", path: "users", label: "Users", icon: "users", group: "Access", admin: true, keywords: "invite people roles team" },
   { key: "security", path: "security", label: "Security", icon: "shield", group: "Access", admin: true, keywords: "password session allowlist idle timeout" },
   { key: "audit", path: "audit", label: "Audit log", icon: "list", group: "Access", admin: true, keywords: "sign-in history who export" },
-  { key: "updates", path: "updates", label: "Updates", icon: "download", group: "System", admin: true, keywords: "version upgrade new release" },
+  { key: "updates", path: "updates", label: "Updates", icon: "download", group: "System", admin: true, keywords: "version upgrade new release engine patches images" },
   { key: "account", path: "account", label: "Account", icon: "key", group: "You", keywords: "password name profile theme" },
 ];
 

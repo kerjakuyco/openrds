@@ -41,6 +41,14 @@ type instanceView struct {
 	ServerName     string             `json:"serverName"`
 	Move           *moveStep          `json:"move,omitempty"`        // a move running now
 	PrivateHost    string             `json:"privateHost,omitempty"` // with private access on
+	Alarms         []firingAlarm      `json:"alarms,omitempty"`      // metric alarms firing now
+	Build          *imageBuild        `json:"build,omitempty"`       // the engine build it runs, once known
+	Patch          *patchInfo         `json:"patch,omitempty"`       // a newer build it can move to
+	// When its maintenance window next opens, or opened while it is open.
+	NextMaintenance time.Time `json:"nextMaintenanceAt"`
+	// Weekly restore drills, and how the latest one went.
+	RestoreDrills bool         `json:"restoreDrills"`
+	LastDrill     *drillResult `json:"lastDrill,omitempty"`
 }
 
 func (m *manager) instances(ctx context.Context) ([]instanceView, error) {
@@ -67,6 +75,7 @@ func (m *manager) instances(ctx context.Context) ([]instanceView, error) {
 	if err != nil {
 		return nil, err
 	}
+	patches, drills := m.patchData(), m.drillData()
 	now := time.Now().UTC()
 	result := make([]instanceView, 0, len(all))
 	m.mu.Lock()
@@ -82,6 +91,15 @@ func (m *manager) instances(ctx context.Context) ([]instanceView, error) {
 			Users: r.userViews(), TLSReady: r.Layout >= currentLayout, Tuned: tunedParameters(r.Engine, r.MemoryMiB)}
 		if v.BackupWindow == "" {
 			v.BackupWindow = defaultBackupWindow
+		}
+		if v.MaintenanceWindow == "" {
+			v.MaintenanceWindow = defaultMaintenanceWindow
+		}
+		v.NextMaintenance = nextMaintenance(v.MaintenanceWindow, now)
+		v.Build, v.Patch = r.Image, patches.info(r, now)
+		v.RestoreDrills = r.drills()
+		if d, ok := drills[r.Project]; ok {
+			v.LastDrill = &d
 		}
 		v.BackupIntervalHours = int(backupInterval(r.BackupIntervalHours) / time.Hour)
 		v.Version = r.version()
@@ -114,6 +132,7 @@ func (m *manager) instances(ctx context.Context) ([]instanceView, error) {
 		if state == "running" {
 			v.Live = m.history.latest(r.Project, now)
 		}
+		v.Alarms = m.alarms.firing(r.Project)
 		if r.PITR || r.archiving() {
 			w := m.window(r, set.byName[r.Name])
 			v.Recovery = &w
@@ -155,6 +174,9 @@ func (m *manager) provision(ctx context.Context, spec instanceSpec, from *backup
 func (m *manager) provisionAt(ctx context.Context, spec instanceSpec, from *backup, target *time.Time) (err error) {
 	if spec.Server == localServer {
 		spec.Server = ""
+	}
+	if spec.drills() {
+		spec.RestoreDrills = nil // on is the default, stored as such
 	}
 	if _, ok := m.server(spec.Server); !ok {
 		return fail(400, "Choose a server from the Servers page.")
@@ -336,6 +358,7 @@ func (m *manager) start(ctx context.Context, r *record) error {
 	if err := m.up(ctx, *r); err != nil {
 		return err
 	}
+	pinned := m.pinBuild(ctx, r)
 	if r.ReplicaOf == "" && r.ReplicationPassword != "" {
 		switch r.Engine {
 		case "postgres":
@@ -344,7 +367,7 @@ func (m *manager) start(ctx context.Context, r *record) error {
 			m.refollow(ctx, *r)
 		}
 	}
-	if r.Applied != nil || r.Layout != currentLayout {
+	if !r.drill && (r.Applied != nil || r.Layout != currentLayout || pinned) {
 		r.Applied, r.Layout = nil, currentLayout
 		if err := writeJSON(m.recordPath(r.Name), *r); err != nil {
 			return err
@@ -520,6 +543,9 @@ type modification struct {
 	PITR                *bool             `json:"pitr"`
 	PrivateAccess       *bool             `json:"privateAccess"`
 	PrivateFirewall     *[]firewallRule   `json:"privateFirewall"`
+	MaintenanceWindow   *string           `json:"maintenanceWindow"`
+	AutoPatch           *bool             `json:"autoPatch"`
+	RestoreDrills       *bool             `json:"restoreDrills"`
 	ApplyImmediately    bool              `json:"applyImmediately"`
 }
 
@@ -599,6 +625,18 @@ func (m *manager) modify(ctx context.Context, name string, mod modification) (re
 	if mod.PrivateFirewall != nil {
 		next.PrivateFirewall = *mod.PrivateFirewall
 	}
+	if mod.MaintenanceWindow != nil {
+		next.MaintenanceWindow = strings.ToLower(strings.TrimSpace(*mod.MaintenanceWindow))
+	}
+	if mod.AutoPatch != nil {
+		next.AutoPatch = *mod.AutoPatch
+	}
+	if mod.RestoreDrills != nil {
+		next.RestoreDrills = nil // on, as for every database unless turned off
+		if off := false; !*mod.RestoreDrills {
+			next.RestoreDrills = &off
+		}
+	}
 	if err := m.preparePrivate(&next.instanceSpec); err != nil {
 		return result, err
 	}
@@ -617,6 +655,9 @@ func (m *manager) modify(ctx context.Context, name string, mod modification) (re
 	}
 	if next.BackupWindow == "" {
 		next.BackupWindow = defaultBackupWindow
+	}
+	if next.MaintenanceWindow == "" {
+		next.MaintenanceWindow = defaultMaintenanceWindow
 	}
 	if next.BackupIntervalHours == 24 {
 		next.BackupIntervalHours = 0
@@ -641,6 +682,9 @@ func (m *manager) modify(ctx context.Context, name string, mod modification) (re
 	previous := r.instanceSpec
 	if previous.BackupWindow == "" {
 		previous.BackupWindow = defaultBackupWindow // records from before backup windows existed
+	}
+	if previous.MaintenanceWindow == "" {
+		previous.MaintenanceWindow = defaultMaintenanceWindow
 	}
 	before, _ := json.Marshal(previous)
 	after, _ := json.Marshal(next.instanceSpec)

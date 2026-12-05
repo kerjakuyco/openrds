@@ -55,7 +55,7 @@ func TestCappedInstanceDoesNotReuseOrDeleteMismatchedVolume(t *testing.T) {
 	var ups, downs, attaches int
 	m := testManager(t, func(_ context.Context, env []string, _ io.Reader, out io.Writer, args ...string) error {
 		switch args[0] {
-		case "image":
+		case "image", "ps", "inspect": // ps and inspect read which build runs
 			return nil
 		case "run":
 			if slices.Contains(args, "attach") {

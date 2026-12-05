@@ -1,0 +1,10 @@
+# A restore drill opens a backup in a database of its own: it publishes no
+# host port, stays down after a reboot, and isn't one of your databases, so
+# health checks, metrics and alarms leave it out.
+services:
+  db:
+    ports: !reset []
+    restart: "no"
+    labels:
+      io.openrds.database: "false"
+      io.openrds.drill: "true"

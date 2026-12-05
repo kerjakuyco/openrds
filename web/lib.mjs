@@ -78,6 +78,16 @@ export function windowLabel(w) {
   return w ? `${w.replace("-", "–")} UTC` : "—";
 }
 
+const DAY_NAMES = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
+
+// A weekly maintenance window: "Sundays 04:00–04:30 UTC", or
+// "Saturday 23:30 – Sunday 00:30 UTC" across midnight.
+export function maintenanceLabel(w) {
+  const m = /^([a-z]{3}):(\d\d:\d\d)-([a-z]{3}):(\d\d:\d\d)$/.exec(w || "");
+  if (!m || !DAY_NAMES[m[1]] || !DAY_NAMES[m[3]]) return "—";
+  return m[1] === m[3] ? `${DAY_NAMES[m[1]]}s ${m[2]}–${m[4]} UTC` : `${DAY_NAMES[m[1]]} ${m[2]} – ${DAY_NAMES[m[3]]} ${m[4]} UTC`;
+}
+
 // "Daily, 03:00–03:30 UTC" or "Every 6 hours from 03:00 UTC".
 export function scheduleLabel(w, hours = 24) {
   if (!w) return "—";
@@ -170,7 +180,9 @@ export function setAlert(el, message = "", tone = "error") {
 
 // A modal for a decision or a short task. run() resolving closes it; a
 // rejection stays inside the dialog so the operator can correct and retry.
-export function modal({ title, kicker = "", body = [], confirm = "Confirm", tone = "primary", typed = "", run, cancel = "Cancel", wide = false }) {
+// A dialog that isn't dismissible closes only through its buttons, for
+// something to read before going on, such as a key shown once.
+export function modal({ title, kicker = "", body = [], confirm = "Confirm", tone = "primary", typed = "", run, cancel = "Cancel", wide = false, dismissible = true }) {
   const titleID = nextId("modal-title");
   const note = h("div", { class: "alert error", role: "alert", hidden: true });
   const submit = h("button", { type: "submit", class: `btn ${tone}` }, confirm);
@@ -185,7 +197,7 @@ export function modal({ title, kicker = "", body = [], confirm = "Confirm", tone
   }
   const dlg = h("dialog", { class: `modal${wide ? " wide" : ""}`, "aria-labelledby": titleID },
     h("header", { class: "modal-head" }, h("div", null, kicker && h("p", { class: "kicker" }, kicker), h("h2", { id: titleID }, title)),
-      h("button", { type: "button", class: "icon-btn ghost", "aria-label": "Close", onclick: () => dlg.close() }, icon("close"))),
+      dismissible && h("button", { type: "button", class: "icon-btn ghost", "aria-label": "Close", onclick: () => dlg.close() }, icon("close"))),
     form);
   form.prepend(...flat([body]));
   form.append(note, h("footer", { class: "modal-foot" }, cancel && h("button", { type: "button", class: "btn", onclick: () => dlg.close() }, cancel), submit));
@@ -202,6 +214,7 @@ export function modal({ title, kicker = "", body = [], confirm = "Confirm", tone
       submit.disabled = Boolean(gate) && gate.value.trim() !== typed;
     }
   });
+  if (!dismissible) dlg.addEventListener("cancel", (e) => e.preventDefault()); // Escape
   dlg.addEventListener("close", () => dlg.remove());
   document.body.append(dlg);
   dlg.showModal();

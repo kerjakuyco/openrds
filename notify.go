@@ -37,14 +37,16 @@ import (
 
 // The kinds of events a channel can receive.
 const (
-	categoryHealth   = "health"   // a database is unhealthy, crashed, ran out of memory, stopped, or recovered
-	categoryFailures = "failures" // an operation such as a backup, restore or copy failed
-	categoryDisk     = "disk"     // free space for backups runs low, or recovers
-	categorySecurity = "security" // sign-ins locked, new administrators, security settings changed
+	categoryHealth      = "health"      // a database is unhealthy, crashed, ran out of memory, stopped, or recovered
+	categoryAlarms      = "alarms"      // a metric alarm fires or resolves
+	categoryFailures    = "failures"    // an operation such as a backup, restore or copy failed
+	categoryDisk        = "disk"        // free space for backups runs low, or recovers
+	categoryMaintenance = "maintenance" // an engine patch is ready, or was applied in a maintenance window
+	categorySecurity    = "security"    // sign-ins locked, new administrators, security settings changed
 )
 
 var (
-	notifyCategories = []string{categoryHealth, categoryFailures, categoryDisk, categorySecurity}
+	notifyCategories = []string{categoryHealth, categoryAlarms, categoryFailures, categoryDisk, categoryMaintenance, categorySecurity}
 	channelKinds     = []string{"slack", "discord", "telegram", "webhook", "email"}
 	smtpSecurity     = []string{"starttls", "tls", "none"}
 
@@ -63,7 +65,12 @@ const failureRepeat = 6 * time.Hour
 type notifyConfig struct {
 	SMTP     *smtpConfig     `json:"smtp,omitempty"`
 	Channels []notifyChannel `json:"channels"`
+	// Settings saved before alarms existed have no version: their channels
+	// that receive health events get alarms too, once.
+	Version int `json:"version,omitempty"`
 }
+
+const notifyVersion = 2
 
 type smtpConfig struct {
 	Host     string `json:"host"`
@@ -252,7 +259,7 @@ func checkChannel(in notifyChannel, current *notifyChannel, cfg notifyConfig) (n
 	}
 	for _, c := range ch.Categories {
 		if !slices.Contains(notifyCategories, c) {
-			return ch, fail(400, "Choose events from health, failures, disk and security.")
+			return ch, fail(400, "Choose events from health, alarms, failures, disk, maintenance and security.")
 		}
 	}
 	if len(categories) == 0 {
@@ -346,6 +353,44 @@ func (m *manager) changeNotify(change func(*notifyConfig) error) error {
 	if err := change(&cfg); err != nil {
 		return err
 	}
+	cfg.Version = notifyVersion
+	return writeJSON(m.notifyPath(), cfg)
+}
+
+// Channels set up before alarms and maintenance messages existed receive
+// them with health events.
+func (m *manager) migrateNotify() error {
+	m.alerts.cfgMu.Lock()
+	defer m.alerts.cfgMu.Unlock()
+	var cfg notifyConfig
+	if err := readJSON(m.notifyPath(), &cfg); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if cfg.Version >= notifyVersion {
+		return nil
+	}
+	added := map[int][]string{1: {categoryAlarms}, 2: {categoryMaintenance}} // by the version that added them
+	for i, ch := range cfg.Channels {
+		if !slices.Contains(ch.Categories, categoryHealth) {
+			continue
+		}
+		for v := cfg.Version + 1; v <= notifyVersion; v++ {
+			for _, c := range added[v] {
+				if !slices.Contains(ch.Categories, c) {
+					ch.Categories = append(ch.Categories, c)
+				}
+			}
+		}
+		// In the order the console lists them.
+		slices.SortStableFunc(ch.Categories, func(a, b string) int {
+			return slices.Index(notifyCategories, a) - slices.Index(notifyCategories, b)
+		})
+		cfg.Channels[i].Categories = ch.Categories
+	}
+	cfg.Version = notifyVersion
 	return writeJSON(m.notifyPath(), cfg)
 }
 

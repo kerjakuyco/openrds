@@ -125,7 +125,7 @@ func handler(m *manager, a auth) http.Handler {
 		return nil
 	})
 	add("POST /api/instances", roleOperator, func(w http.ResponseWriter, r *http.Request) error {
-		var spec instanceSpec
+		spec := instanceSpec{AutoPatch: true} // new databases take engine patches unless told otherwise
 		if err := decode(w, r, &spec); err != nil {
 			return err
 		}
@@ -395,7 +395,7 @@ func handler(m *manager, a auth) http.Handler {
 		body := struct {
 			instanceSpec
 			TargetTime *time.Time `json:"targetTime"` // physical backups: roll forward to this time
-		}{instanceSpec: instanceSpec{DiskGiB: b.DiskGiB}}
+		}{instanceSpec: instanceSpec{DiskGiB: b.DiskGiB, AutoPatch: true}}
 		if err := decode(w, r, &body); err != nil {
 			return err
 		}
@@ -464,7 +464,33 @@ func handler(m *manager, a auth) http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})
+	add("POST /api/storage/encryption", roleAdmin, func(w http.ResponseWriter, r *http.Request) error {
+		var body struct {
+			RecoveryKey string `json:"recoveryKey"` // a key kept from before; empty makes a new one
+		}
+		if r.ContentLength != 0 {
+			if err := decode(w, r, &body); err != nil {
+				return err
+			}
+		}
+		id, text, err := m.encryptCopies(r.Context(), body.RecoveryKey)
+		if err != nil {
+			return err
+		}
+		sendJSON(w, 200, map[string]string{"keyId": id, "recoveryKey": text})
+		return nil
+	})
+	add("DELETE /api/storage/encryption", roleAdmin, func(w http.ResponseWriter, r *http.Request) error {
+		if err := m.stopEncrypting(r.Context()); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	})
 	notifyRoutes(add, m)
+	alarmRoutes(add, m)
+	patchRoutes(add, m)
+	drillRoutes(add, m)
 	insightRoutes(add, m)
 	upgradeRoutes(add, m)
 	pitrRoutes(add, m)
@@ -482,7 +508,15 @@ func handler(m *manager, a auth) http.Handler {
 		return err
 	})
 	add("POST /api/storage/backups/{id}/import", roleOperator, func(w http.ResponseWriter, r *http.Request) error {
-		b, err := m.importBackup(r.Context(), r.PathValue("id"))
+		var body struct {
+			RecoveryKey string `json:"recoveryKey"` // for a copy sealed with a key this server lacks
+		}
+		if r.ContentLength != 0 {
+			if err := decode(w, r, &body); err != nil {
+				return err
+			}
+		}
+		b, err := m.importBackup(r.Context(), r.PathValue("id"), body.RecoveryKey)
 		if err == nil {
 			sendJSON(w, 201, b)
 		}

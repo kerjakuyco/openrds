@@ -4,12 +4,14 @@ package main
 // Cloudflare R2, Backblaze B2, Wasabi, MinIO). Requests are signed with AWS
 // Signature Version 4 using only the standard library. Every backup in the
 // library gets a copy; copies follow the library's deletes and expiry, and a
-// new server pointed at the same bucket can import them.
+// new server pointed at the same bucket can import them. With encryption on,
+// copies are sealed with the recovery key before they leave (see crypt.go).
 
 import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -62,6 +64,13 @@ type offsiteCopy struct {
 	Status string    `json:"status"` // copied or failed
 	At     time.Time `json:"at"`
 	Error  string    `json:"error,omitempty"`
+	KeyID  string    `json:"keyId,omitempty"` // the key the copy is sealed with; empty when not encrypted
+}
+
+// Whether a backup's copy is in storage the way the settings want it now:
+// sealed with the current key, or unencrypted while encryption is off.
+func (c *offsiteCopy) current(key string) bool {
+	return c != nil && c.Status == "copied" && c.KeyID == key
 }
 
 type offsiteState struct {
@@ -173,7 +182,64 @@ func (m *manager) saveOffsite(ctx context.Context, in offsiteConfig) error {
 	return nil
 }
 
-// Stop copying and forget the credentials. Copies already in storage stay.
+// Seal copies from now on: with a new key, whose recovery key is returned
+// once to show the person, or with a recovery key they kept, such as the
+// one this server's copies used before it was rebuilt. Asking again
+// replaces the key. Every copy is then made again with the key, so one
+// recovery key opens everything this server keeps in storage.
+func (m *manager) encryptCopies(ctx context.Context, recovery string) (id, text string, err error) {
+	cfg, err := m.loadOffsite()
+	if err != nil {
+		return "", "", err
+	}
+	if !cfg.Enabled {
+		return "", "", fail(409, "Connect backup storage first.")
+	}
+	var key []byte
+	if strings.TrimSpace(recovery) != "" {
+		if key, err = parseRecoveryKey(recovery); err != nil {
+			return "", "", err
+		}
+	} else {
+		key = make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			return "", "", err
+		}
+		text = recoveryKey(key)
+	}
+	id = backupKeyID(key)
+	err = m.changeKeyring(func(k *keyring) error {
+		if k.find(id) == nil {
+			k.Keys = append(k.Keys, backupKey{ID: id, Key: key, Created: time.Now().UTC(), Pasted: text == ""})
+		}
+		k.Active = id
+		return nil
+	})
+	if err != nil {
+		return "", "", err
+	}
+	m.logEvent(ctx, event{Name: "Backup storage", Kind: "storage", Action: "Turn on backup encryption", Result: "completed", Detail: "Key " + shortKeyID(id)})
+	go m.syncOffsite()
+	return id, text, nil
+}
+
+// Copy without sealing from now on. Copies are made again unencrypted; the
+// keys stay, so encrypted copies elsewhere still open here.
+func (m *manager) stopEncrypting(ctx context.Context) error {
+	err := m.changeKeyring(func(k *keyring) error {
+		k.Active = ""
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	m.logEvent(ctx, event{Name: "Backup storage", Kind: "storage", Action: "Turn off backup encryption", Result: "completed"})
+	go m.syncOffsite()
+	return nil
+}
+
+// Stop copying and forget the credentials. Copies already in storage stay,
+// and so do the keys that open them.
 func (m *manager) disableOffsite(ctx context.Context) error {
 	if err := os.Remove(m.offsitePath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -196,6 +262,14 @@ type offsiteView struct {
 	Failed    int        `json:"failed"`
 	LastSync  *time.Time `json:"lastSyncAt,omitempty"`
 	LastError string     `json:"lastError,omitempty"`
+	// The key copies are sealed with; absent while encryption is off.
+	Encryption *encryptionView `json:"encryption,omitempty"`
+}
+
+type encryptionView struct {
+	KeyID   string    `json:"keyId"`
+	Created time.Time `json:"createdAt"`
+	Pasted  bool      `json:"pasted,omitempty"`
 }
 
 // What everyone may see about storage; the access key ID only for admins,
@@ -209,6 +283,15 @@ func (m *manager) offsiteStatus(admin bool) (offsiteView, error) {
 	if admin {
 		v.AccessKey = cfg.AccessKey
 	}
+	key, err := m.sealingKey()
+	if err != nil {
+		return v, err
+	}
+	active := ""
+	if key != nil {
+		active = key.ID
+		v.Encryption = &encryptionView{KeyID: key.ID, Created: key.Created, Pasted: key.Pasted}
+	}
 	set, err := m.library()
 	if err != nil {
 		return v, err
@@ -216,7 +299,7 @@ func (m *manager) offsiteStatus(admin bool) (offsiteView, error) {
 	var latest time.Time
 	for _, b := range set.all {
 		switch {
-		case b.Offsite != nil && b.Offsite.Status == "copied":
+		case b.Offsite.current(active):
 			v.Copied++
 		case b.Offsite != nil && b.Offsite.Status == "failed":
 			v.Failed++
@@ -263,15 +346,26 @@ func (m *manager) syncOffsite() {
 	if err != nil {
 		return
 	}
+	key, err := m.sealingKey()
+	if err != nil {
+		log.Printf("copying backups to storage: %v", err)
+		return
+	}
+	active := ""
+	if key != nil {
+		active = key.ID
+	}
 	for _, b := range slices.Backward(list) { // oldest first
 		if ctx.Err() != nil {
 			return
 		}
-		if b.Offsite != nil && (b.Offsite.Status == "copied" || time.Since(b.Offsite.At) < offsiteRetry) {
+		// Copies made with another key, or before encryption was turned on
+		// or off, are made again the way the settings want them.
+		if b.Offsite.current(active) || b.Offsite != nil && b.Offsite.Status == "failed" && time.Since(b.Offsite.At) < offsiteRetry {
 			continue
 		}
-		err := m.copyBackup(ctx, c, b)
-		state := offsiteCopy{Status: "copied", At: time.Now().UTC()}
+		err := m.copyBackup(ctx, c, b, key)
+		state := offsiteCopy{Status: "copied", At: time.Now().UTC(), KeyID: active}
 		if err != nil {
 			state = offsiteCopy{Status: "failed", At: time.Now().UTC(), Error: err.Error()}
 		}
@@ -284,7 +378,7 @@ func (m *manager) syncOffsite() {
 			}
 		}
 	}
-	if err := m.syncWAL(ctx, c, cfg); err != nil {
+	if err := m.syncWAL(ctx, c, cfg, key); err != nil {
 		m.logEvent(ctx, event{Name: "Backup storage", Kind: "storage", Action: "Copy WAL to storage", Result: "failed", Detail: err.Error()})
 	}
 	m.offsite.mu.Lock()
@@ -292,18 +386,29 @@ func (m *manager) syncOffsite() {
 	m.offsite.mu.Unlock()
 }
 
-// Data first, then metadata, so a listed backup is always complete.
-func (m *manager) copyBackup(ctx context.Context, c *s3, b backup) error {
+// Data first, then metadata, so a listed backup is always complete. With a
+// key, the data is sealed and the metadata names the key: it stays readable,
+// so a server without the key lists the copy and asks for its recovery key.
+func (m *manager) copyBackup(ctx context.Context, c *s3, b backup, key *backupKey) error {
 	f, err := m.openDump(b.ID)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if err := c.putFile(ctx, c.cfg.Prefix+b.ID+"/data", f, b.Bytes); err != nil {
+	meta := b
+	meta.Offsite, meta.KeyID = nil, ""
+	var body io.ReadSeeker = f
+	size := b.Bytes
+	if key != nil {
+		sealed, err := newSealer(f, b.Bytes, *key)
+		if err != nil {
+			return err
+		}
+		body, size, meta.KeyID = sealed, sealed.Size(), key.ID
+	}
+	if err := c.putFile(ctx, c.cfg.Prefix+b.ID+"/data", body, size); err != nil {
 		return err
 	}
-	meta := b
-	meta.Offsite = nil
 	data, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return err
@@ -354,7 +459,8 @@ func (m *manager) removeOffsite(b backup) {
 
 type remoteBackup struct {
 	backup
-	Local bool `json:"local"` // also in this server's library
+	Local    bool `json:"local"`              // also in this server's library
+	KeyKnown bool `json:"keyKnown,omitempty"` // encrypted with a key this server has
 }
 
 // Backups in storage, newest first, including those from other servers.
@@ -390,15 +496,16 @@ func (m *manager) remoteBackups(ctx context.Context) ([]remoteBackup, error) {
 		}
 		_, statErr := os.Stat(filepath.Join(m.backupDir(), id, "meta.json"))
 		b.Offsite = nil
-		out = append(out, remoteBackup{b, statErr == nil})
+		out = append(out, remoteBackup{b, statErr == nil, b.KeyID != "" && m.keyFor(b.KeyID) != nil})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
 	return out, nil
 }
 
 // Bring a backup from storage into this server's library as a snapshot, so
-// it can be restored here.
-func (m *manager) importBackup(ctx context.Context, id string) (b backup, err error) {
+// it can be restored here. An encrypted copy needs its key: this server's,
+// or the recovery key someone pastes, which this server then keeps.
+func (m *manager) importBackup(ctx context.Context, id, recovery string) (b backup, err error) {
 	if !idPattern.MatchString(id) {
 		return b, fail(404, "Backup not found.")
 	}
@@ -426,6 +533,26 @@ func (m *manager) importBackup(ctx context.Context, id string) (b backup, err er
 	if _, ok := engines[b.Engine]; !ok {
 		return b, fail(502, "The backup is for an engine this server does not run.")
 	}
+	if b.KeyID != "" && m.keyFor(b.KeyID) == nil {
+		if strings.TrimSpace(recovery) == "" {
+			return b, &problem{status: 409, code: "recovery-key", text: fmt.Sprintf("This copy is encrypted with key %s. Paste its recovery key to import it.", shortKeyID(b.KeyID))}
+		}
+		key, err := parseRecoveryKey(recovery)
+		if err != nil {
+			return b, err
+		}
+		if backupKeyID(key) != b.KeyID {
+			return b, &problem{status: 409, code: "recovery-key", text: fmt.Sprintf("That recovery key is for key %s, but this copy is encrypted with key %s.", shortKeyID(backupKeyID(key)), shortKeyID(b.KeyID))}
+		}
+		activated, err := m.learnKey(key)
+		if err != nil {
+			return b, err
+		}
+		if activated {
+			m.logEvent(ctx, event{Name: "Backup storage", Kind: "storage", Action: "Turn on backup encryption", Result: "completed",
+				Detail: "Key " + shortKeyID(b.KeyID) + ", from the recovery key pasted to import a copy"})
+		}
+	}
 	if err := m.checkBackupSpace(b.Bytes); err != nil {
 		return b, err
 	}
@@ -441,12 +568,22 @@ func (m *manager) importBackup(ctx context.Context, id string) (b backup, err er
 		return b, fail(502, "Could not download the backup: "+err.Error())
 	}
 	defer body.Close()
+	var stream io.Reader = body
+	if b.KeyID != "" {
+		if size >= 0 && size != sealedSize(b.Bytes) {
+			return b, fail(502, fmt.Sprintf("The copy in storage is incomplete: %d of %d bytes.", size, sealedSize(b.Bytes)))
+		}
+		if stream, err = openSealed(body, m.keyFor); err != nil {
+			return b, fail(502, "Could not open the backup: "+err.Error())
+		}
+		size = b.Bytes
+	}
 	f, err := os.OpenFile(filepath.Join(stage, "data"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return b, err
 	}
 	guard := m.guardSpace(f)
-	n, err := io.Copy(guard, body)
+	n, err := io.Copy(guard, stream)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -463,8 +600,10 @@ func (m *manager) importBackup(ctx context.Context, id string) (b backup, err er
 		return b, fail(502, fmt.Sprintf("The download is incomplete: %d of %d bytes.", n, b.Bytes))
 	}
 	// An imported backup is a snapshot here: it must not expire on arrival.
+	// Its data here is the engine's dump, whatever the copy is sealed with.
 	b.Kind, b.Expires = "manual", nil
-	b.Offsite = &offsiteCopy{Status: "copied", At: time.Now().UTC()}
+	b.Offsite = &offsiteCopy{Status: "copied", At: time.Now().UTC(), KeyID: b.KeyID}
+	b.KeyID = ""
 	if err := writeJSON(filepath.Join(stage, "meta.json"), b); err != nil {
 		return b, err
 	}
@@ -658,8 +797,9 @@ func (c *s3) putBytes(ctx context.Context, key string, data []byte) error {
 }
 
 // Upload a file in one request, or in parts when it is large. Each request
-// carries its payload hash, which every S3-compatible service accepts.
-func (c *s3) putFile(ctx context.Context, key string, f *os.File, size int64) error {
+// carries its payload hash, which every S3-compatible service accepts. f
+// reads from its start; a small one is read twice, to hash it first.
+func (c *s3) putFile(ctx context.Context, key string, f io.ReadSeeker, size int64) error {
 	if size <= multipartAbove {
 		h := sha256.New()
 		if _, err := io.Copy(h, f); err != nil {

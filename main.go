@@ -51,6 +51,9 @@ func main() {
 		log.Print(m.history.unavailable)
 	}
 	m.history.load(time.Now())
+	if err := m.migrateNotify(); err != nil {
+		log.Printf("updating notification settings: %v", err)
+	}
 	prepare, cancelPrepare := context.WithTimeout(context.Background(), 2*time.Minute)
 	m.prepareDisks(prepare)
 	cancelPrepare()

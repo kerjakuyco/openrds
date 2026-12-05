@@ -10,6 +10,7 @@ import { storageView } from "./storage.mjs";
 import { eventsView } from "./events.mjs";
 import { usersView } from "./users.mjs";
 import { notificationsView } from "./notifications.mjs";
+import { alarmsView } from "./alarms.mjs";
 import { accountView, passwordField } from "./account.mjs";
 import { securityView } from "./policies.mjs";
 import { auditView } from "./audit.mjs";
@@ -52,6 +53,7 @@ const ROUTES = [
   [/^\/servers$/, () => serversView()],
   [/^\/events$/, () => { markEventsSeen(); return eventsView(); }],
   [/^\/settings\/backup-storage$/, () => inSettings("storage", storageView())],
+  [/^\/settings\/alarms$/, () => inSettings("alarms", alarmsView())],
   [/^\/settings\/notifications$/, () => inSettings("notifications", notificationsView())],
   [/^\/settings\/users$/, () => inSettings("users", usersView())],
   [/^\/settings\/security$/, () => inSettings("security", securityView())],

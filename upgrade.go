@@ -154,6 +154,7 @@ func (m *manager) upgrade(ctx context.Context, name, version string) (err error)
 	// 2. The new version on a fresh volume, private until its data is in.
 	staging := r
 	staging.Version, staging.DataGeneration, staging.Applied = version, r.DataGeneration+1, nil
+	staging.Image = nil // the new version's build, pinned once it runs
 	staging.staging = true
 	staging.PITR = false // the restore is not history worth archiving; archiving resumes with the new data
 	rollback := func(cause error) error {

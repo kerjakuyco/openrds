@@ -1,8 +1,10 @@
 // Change one setting at a time, right where it is shown. Changes that need a
 // restart ask whether to apply now or at the next restart.
-import { h, icon, btn, api, toast, modal, panel, alertBox, mib, plural, bytes, scheduleLabel, isLive, nextId, sizeLabel } from "./lib.mjs";
-import { state, engine, sync, can, track } from "./store.mjs";
-import { SIZES, RETENTION, LENGTHS, parseWindow, formatWindow, hhmm, field, choiceCards, select, sizeName, parameterEditor, frequencyField } from "./forms.mjs";
+import { h, icon, btn, api, toast, modal, panel, alertBox, mib, plural, bytes, scheduleLabel, maintenanceLabel, isLive, nextId, sizeLabel } from "./lib.mjs";
+import { state, engine, sync, can, track, instance } from "./store.mjs";
+import { SIZES, RETENTION, LENGTHS, parseWindow, formatWindow, hhmm, field, choiceCards, select, sizeName, parameterEditor, frequencyField, maintenanceFields } from "./forms.mjs";
+import { buildName, builtOn, patchIntro, patchPhrase, patchReady, patchWhen, replicasFirst } from "./patches.mjs";
+import { drillSummary, testRestore } from "./drills.mjs";
 
 // The engines that restore to any second: PostgreSQL replays WAL, MySQL its binary logs.
 export const PITR_ENGINES = ["postgres", "mysql"];
@@ -118,6 +120,41 @@ export function editBackups(d, { suggest = 0 } = {}) {
       }
       if (days === d.backupRetentionDays && (!days || body.backupWindow === d.backupWindow && body.backupIntervalHours === d.backupIntervalHours)) unchanged();
       await submit(d, body, "backup settings");
+    },
+  });
+}
+
+// The weekly maintenance window, and what happens in it: engine patches
+// and restore drills.
+export function editMaintenance(d) {
+  const f = maintenanceFields(d.maintenanceWindow, d.autoPatch, d.restoreDrills);
+  modal({
+    title: "Maintenance", kicker: d.name, confirm: "Save maintenance",
+    body: [f.el, d.replicaOf ? alertBox(`A patch of ${d.replicaOf} also patches this replica, just before it.`, "info") : null],
+    run: async () => {
+      const body = { maintenanceWindow: f.window(), autoPatch: f.autoPatch(), restoreDrills: f.restoreDrills() };
+      if (body.maintenanceWindow === d.maintenanceWindow && body.autoPatch === Boolean(d.autoPatch) && body.restoreDrills === Boolean(d.restoreDrills)) unchanged();
+      await submit(d, body, "maintenance settings");
+    },
+  });
+}
+
+// Move to the newer build now: a snapshot, its replicas, then a restart.
+export function applyPatch(d) {
+  const replicas = (d.replicas || []).filter(n => instance(n)?.patch);
+  modal({
+    title: `Apply ${patchPhrase(d)}?`, kicker: d.name, confirm: "Apply patch",
+    body: [
+      h("p", null, patchIntro(d)),
+      h("ul", { class: "plain-list" },
+        d.replicaOf ? null : h("li", null, h("strong", null, "A snapshot first. "), "Kept for at least a week."),
+        replicas.length ? h("li", null, h("strong", null, "Replicas first. "), replicasFirst(replicas)) : null,
+        h("li", null, h("strong", null, "A short restart. "), "Usually under a minute. Same endpoint, data and settings."),
+        h("li", null, h("strong", null, "Safe to try. "), "If the new build doesn’t start, the previous one comes back.")),
+      d.applied ? alertBox("Changes waiting for a restart keep waiting: a patch changes only the build.", "info") : null,
+    ],
+    run: async () => {
+      track(`Patch ${d.name}`, api(`instances/${d.name}/patch`, { method: "POST" }), { success: `${d.name} runs ${patchPhrase(d)}.` });
     },
   });
 }
@@ -293,7 +330,16 @@ export function upgradeEngine(d) {
   });
 }
 
-// The settings list on the Configuration tab.
+// A test restore needs a backup, not an idle database: it restores beside it.
+function drillButton(d) {
+  if (!can("operator")) return null;
+  const b = btn("Test now", () => testRestore(d), "small");
+  b.disabled = !d.latestBackupAt;
+  if (b.disabled) b.title = "Needs a backup first.";
+  return b;
+}
+
+// The settings list on the Settings tab.
 export function settingsPanel(d) {
   const why = blocked(d);
   const change = (label, run, disabled = false) => {
@@ -312,12 +358,19 @@ export function settingsPanel(d) {
     h("div", { class: "set-list" },
       row("Engine version", d.replicaOf ? `Follows ${d.replicaOf}.` : d.replicas?.length ? "Promote or delete read replicas first." : "Upgrades keep the endpoint.", d.engineLabel,
         change("Upgrade", upgradeEngine, !isLive(d) || d.pendingRestore || Boolean(d.replicaOf) || Boolean(d.replicas?.length))),
+      row("Engine build", d.replicaOf ? `Patched with ${d.replicaOf}, just before it.` : "Patches restart it after a snapshot.",
+        h("span", { class: "stack" }, h("span", null, buildName(d), d.build?.builtAt ? h("small", { class: "muted" }, ` · built ${builtOn(d.build)}`) : null),
+          d.patch ? h("small", { class: "patch-note" }, icon("download"), h("span", null, `${patchReady(d)} ${patchWhen(d)}`)) : h("small", { class: "muted" }, d.build ? "No patch waiting." : "Known after its next start.")),
+        d.patch ? change("Apply patch", applyPatch, !isLive(d)) : null),
       row("Instance size", "CPU and memory limits.", sizeLabel(d), change("Change", editSize)),
       row("Host port", "Private to this server.", h("code", null, String(d.port)), change("Change", editPort)),
       row("Storage", d.diskGiB ? "Resize while stopped." : "No size limit.", h("span", { class: "row tight" }, d.diskGiB ? `${d.diskGiB} GiB limit` : "Uncapped", ...storageUsage(d)),
         d.diskGiB ? change("Resize", resizeStorage, !stopped) : null),
       row("Automated backups", "On a schedule, in a quiet window.", d.backupRetentionDays ? `${plural(d.backupRetentionDays, "day")} · ${scheduleLabel(d.backupWindow, d.backupIntervalHours)}` : h("span", { class: "status warn" }, icon("alert"), "Off"),
         change("Change", editBackups)),
+      row("Maintenance", "A weekly window for engine patches and restore drills.", h("span", { class: "stack" }, h("span", null, maintenanceLabel(d.maintenanceWindow)),
+        h("small", { class: "muted" }, d.autoPatch ? "Patches apply automatically." : "You apply patches.")), change("Change", editMaintenance)),
+      row("Restore drills", "Proof that the latest backup opens.", drillSummary(d), drillButton(d)),
       row("Require TLS", d.tlsReady ? "Refuse unencrypted connections." : "Reboot once to turn this on.", d.requireTLS ? "On" : "Off", tlsSwitch(d, why || (!d.tlsReady ? "Reboot first." : ""))),
       PITR_ENGINES.includes(d.engine) && !d.replicaOf ? row("Point-in-time recovery", d.backupRetentionDays ? "Restore to any second of the retention period." : "Needs automated backups.", d.pitr ? "On" : "Off", pitrSwitch(d, why)) : null,
       row("Deletion protection", "Blocks deleting the database.", d.deletionProtection ? "On" : "Off", protectionSwitch(d, why))));

@@ -2,6 +2,7 @@
 // follows, and updating from here. Administrators only.
 import { h, icon, api, panel, alertBox, empty, keyValues, plural, ago, btn, modal, toast } from "./lib.mjs";
 import { can } from "./store.mjs";
+import { enginePatchesPanel } from "./patches.mjs";
 
 const STEPS = [["download", "Download"], ["build", "Build"], ["restart", "Restart"]];
 const HOUR = 3600000, DAY = 24 * HOUR;
@@ -16,14 +17,15 @@ function versionLabel(v) {
 export function updatesView() {
   const page = { title: "Updates", nav: "updates", crumbs: [["Updates"]] };
   const head = h("div", { class: "page-head" }, h("div", null, h("h1", null, "Updates"),
-    h("p", { class: "muted" }, "New versions of OpenRDS, installed from here.")));
+    h("p", { class: "muted" }, "New versions of OpenRDS, installed from here, and patches for your database engines.")));
   if (!can("admin")) {
     return { ...page, el: h("div", { class: "stack-gap" }, head, panel("Updates", {}, empty("key", "Admins only", "Ask an admin to update OpenRDS."))) };
   }
   const check = btn([icon("refresh"), h("span", null, "Check now")], () => load(true));
   head.append(h("div", { class: "page-actions" }, check));
   const body = h("div", { class: "stack-gap" }, panel("This version", {}, empty("spinner", "Loading…", "")));
-  const el = h("div", { class: "stack-gap" }, head, body);
+  const patches = enginePatchesPanel();
+  const el = h("div", { class: "stack-gap" }, head, body, patches.el);
   let info = null, timer = 0, closed = false, lost = false, checking = false, logOpen = false, autoChecked = false;
   let startedOn = null; // the version this page came with; another one means the update finished
 
@@ -145,5 +147,5 @@ export function updatesView() {
     }
   }
   load();
-  return { ...page, el, destroy() { closed = true; clearTimeout(timer); } };
+  return { ...page, el, destroy() { closed = true; clearTimeout(timer); patches.destroy(); } };
 }

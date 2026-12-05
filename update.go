@@ -331,7 +331,7 @@ func planFrom(c containerInspect, sourceDir, dataDir string) (updatePlan, error)
 		p.Env = append(p.Env, "OPENRDS_PORT="+b[0].HostPort)
 	}
 	for _, kv := range c.Config.Env {
-		if key, _, _ := strings.Cut(kv, "="); key == "OPENRDS_METRICS_INTERVAL" || key == "OPENRDS_UPDATE_CHECK_INTERVAL" {
+		if key, _, _ := strings.Cut(kv, "="); key == "OPENRDS_METRICS_INTERVAL" || key == "OPENRDS_UPDATE_CHECK_INTERVAL" || key == "OPENRDS_PATCH_CHECK_INTERVAL" {
 			p.Env = append(p.Env, kv)
 		}
 	}

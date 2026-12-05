@@ -390,8 +390,10 @@ func (m *manager) pruneWAL(ctx context.Context, backups []backup) {
 
 func uploadedPath(dir string) string { return filepath.Join(dir, ".uploaded") }
 
-func readUploaded(dir string) map[string]bool {
-	set := map[string]bool{}
+// The logs in backup storage, with the key each is sealed with ("" when not
+// encrypted). Each line is a file and its key; a later line wins.
+func readUploaded(dir string) map[string]string {
+	set := map[string]string{}
 	f, err := os.Open(uploadedPath(dir))
 	if err != nil {
 		return set
@@ -399,9 +401,18 @@ func readUploaded(dir string) map[string]bool {
 	defer f.Close()
 	s := bufio.NewScanner(f)
 	for s.Scan() {
-		set[s.Text()] = true
+		if name, key, _ := strings.Cut(s.Text(), " "); name != "" {
+			set[name] = key
+		}
 	}
 	return set
+}
+
+func uploadedLine(name, key string) string {
+	if key == "" {
+		return name
+	}
+	return name + " " + key
 }
 
 func walKey(cfg offsiteConfig, dataKey, stored string) string {
@@ -409,8 +420,14 @@ func walKey(cfg offsiteConfig, dataKey, stored string) string {
 }
 
 // Copy collected WAL to backup storage, oldest first, remembering what is
-// there. Runs with every backup storage sweep.
-func (m *manager) syncWAL(ctx context.Context, c *s3, cfg offsiteConfig) error {
+// there and with which key. Runs with every backup storage sweep; logs
+// copied with another key, or before encryption was turned on or off, are
+// copied again.
+func (m *manager) syncWAL(ctx context.Context, c *s3, cfg offsiteConfig, key *backupKey) error {
+	active := ""
+	if key != nil {
+		active = key.ID
+	}
 	keys, err := os.ReadDir(filepath.Join(m.dir, "pitr"))
 	if err != nil {
 		return nil
@@ -426,15 +443,27 @@ func (m *manager) syncWAL(ctx context.Context, c *s3, cfg offsiteConfig) error {
 			return err
 		}
 		for _, f := range files {
-			if done[f.Stored] || ctx.Err() != nil {
+			if sealed, ok := done[f.Stored]; ok && sealed == active || ctx.Err() != nil {
 				continue
 			}
 			file, err := os.Open(filepath.Join(dir, f.Stored))
 			if err != nil {
 				continue // pruned meanwhile
 			}
-			info, _ := file.Stat()
-			err = c.putFile(ctx, walKey(cfg, k.Name(), f.Stored), file, info.Size())
+			info, err := file.Stat()
+			if err == nil {
+				var body io.ReadSeeker = file
+				size := info.Size()
+				if key != nil {
+					var sealed *sealer
+					if sealed, err = newSealer(file, size, *key); err == nil {
+						body, size = sealed, sealed.Size()
+					}
+				}
+				if err == nil {
+					err = c.putFile(ctx, walKey(cfg, k.Name(), f.Stored), body, size)
+				}
+			}
 			file.Close()
 			if err != nil {
 				return fmt.Errorf("copying WAL %s: %w", f.Name, err)
@@ -443,7 +472,7 @@ func (m *manager) syncWAL(ctx context.Context, c *s3, cfg offsiteConfig) error {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(list, f.Stored)
+			fmt.Fprintln(list, uploadedLine(f.Stored, active))
 			list.Close()
 		}
 	}
@@ -464,7 +493,7 @@ func (m *manager) removeRemoteWAL(dataKey string, files []walFile) {
 	dir := m.walDir(dataKey)
 	done := readUploaded(dir)
 	for _, f := range files {
-		if done[f.Stored] {
+		if _, ok := done[f.Stored]; ok {
 			if err := c.delete(ctx, walKey(cfg, dataKey, f.Stored)); err != nil {
 				log.Printf("deleting the storage copy of WAL %s: %v", f.Name, err)
 				return
@@ -473,8 +502,8 @@ func (m *manager) removeRemoteWAL(dataKey string, files []walFile) {
 		}
 	}
 	var keep []string
-	for name := range done {
-		keep = append(keep, name)
+	for name, key := range done {
+		keep = append(keep, uploadedLine(name, key))
 	}
 	slices.Sort(keep)
 	if err := writeFile(uploadedPath(dir), []byte(strings.Join(keep, "\n")+"\n")); err != nil {
@@ -528,7 +557,15 @@ func (m *manager) storedLogs(ctx context.Context, dataKey string) ([]walFile, fu
 		if c == nil {
 			return nil, 0, errors.New("connect backup storage to read " + f.Name)
 		}
-		return c.get(ctx, walKey(cfg, dataKey, f.Stored))
+		body, size, err := c.get(ctx, walKey(cfg, dataKey, f.Stored))
+		if err != nil {
+			return nil, 0, err
+		}
+		body, size, err = m.openStored(body, size)
+		if err != nil {
+			return nil, 0, fmt.Errorf("opening %s from backup storage: %w", f.Name, err)
+		}
+		return body, size, nil
 	}
 	return all, open, nil
 }
@@ -707,7 +744,7 @@ func (m *manager) restoreToTime(ctx context.Context, name string, req restoreToT
 	}
 	spec := instanceSpec{Name: req.Name, Engine: src.Engine, Version: src.version(), Server: src.Server, Port: req.Port, CPUs: src.CPUs, MemoryMiB: src.MemoryMiB,
 		DiskGiB: src.DiskGiB, Parameters: src.Parameters, RequireTLS: src.RequireTLS, BackupRetentionDays: src.BackupRetentionDays, BackupWindow: src.BackupWindow,
-		BackupIntervalHours: src.BackupIntervalHours, Tags: src.Tags}
+		BackupIntervalHours: src.BackupIntervalHours, Tags: src.Tags, MaintenanceWindow: src.MaintenanceWindow, AutoPatch: src.AutoPatch, RestoreDrills: src.RestoreDrills}
 	target := req.TargetTime.UTC()
 	return m.provisionAt(ctx, spec, &b, &target)
 }

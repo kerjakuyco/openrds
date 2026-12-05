@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
+const { readFileSync } = require("node:fs");
 const { createServer } = require("node:net");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
@@ -12,6 +13,8 @@ const token = compose("exec", "-T", "openrds", "openrds", "api-key");
 const name = `ui-${randomBytes(5).toString("hex")}`;
 const admin = { username: `ci-${randomBytes(4).toString("hex")}`, password: randomBytes(12).toString("hex") };
 const viewer = { username: `${admin.username}-v`, password: randomBytes(12).toString("hex") };
+// An S3-compatible gateway for backup storage, on the control plane's network.
+const gateway = { name: `ui-s3-${randomBytes(4).toString("hex")}`, secret: randomBytes(16).toString("hex"), bucket: "openrds-ui" };
 async function api(resource, method = "GET", body) { // authenticated with the API key
   const res = await fetch(`${base}/api/${resource}`, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
   assert.ok(res.ok, `${method} ${resource} returned ${res.status}`);
@@ -84,6 +87,10 @@ async function run() {
     await page.getByRole("button", { name: "Add tag" }).click();
     await page.getByLabel("Tag key").fill("env");
     await page.getByLabel("Tag value").fill("ci");
+    assert.ok(await page.getByRole("switch", { name: /^Apply engine patches automatically/ }).isChecked(), "new databases take engine patches");
+    assert.ok(await page.getByRole("switch", { name: /^Test the latest backup every week/ }).isChecked(), "new databases get restore drills");
+    await page.locator(".form-summary").getByText("Sundays 04:00–04:30 UTC · patches applied automatically").waitFor();
+    await page.locator(".form-summary").getByText("Weekly, in the maintenance window").waitFor();
     await page.getByRole("button", { name: "Create database" }).click();
     await page.waitForURL(new RegExp(`#/databases/${name}$`), { timeout: 60000 });
     await page.locator("h1 .status").filter({ hasText: "Running" }).waitFor({ timeout: 360000 });
@@ -189,11 +196,13 @@ async function run() {
     await page.goto(`${base}/#/databases/${name}/overview`);
     await replicaPanel.getByText("No read replicas").waitFor({ timeout: 30000 });
 
-    // Monitoring renders the container's four charts, the engine's three, and their table view.
+    // Monitoring renders the container's four charts, the engine's four, the data
+    // volume's when it has a size, and their table view.
     await page.getByRole("tab", { name: "Monitoring" }).click();
     await page.getByRole("heading", { name: "CPU utilization" }).waitFor();
     await page.getByRole("heading", { name: "Buffer cache hit ratio" }).waitFor();
-    assert.equal(await page.locator("figure.chart").count(), 7);
+    await page.getByRole("heading", { name: "Longest running statement" }).waitFor();
+    assert.equal(await page.locator("figure.chart").count(), quotas ? 9 : 8);
     await page.getByRole("button", { name: "Table" }).first().click();
     await page.locator(".chart-table").first().waitFor();
 
@@ -221,6 +230,22 @@ async function run() {
     await page.getByRole("dialog").getByRole("button", { name: "Save backups" }).click();
     await backupsRow.getByText("3 days", { exact: false }).waitFor({ timeout: 30000 });
     await backupsRow.getByText("Every 6 hours from", { exact: false }).waitFor();
+    // The build it runs, and a maintenance window of its own for engine patches.
+    await page.locator(".set-row").filter({ hasText: "Engine build" }).getByText(/^PostgreSQL 18\.\d+/).waitFor();
+    const upkeepRow = page.locator(".set-row").filter({ hasText: /^Maintenance/ });
+    await upkeepRow.getByText("Patches apply automatically.").waitFor();
+    await upkeepRow.getByRole("button", { name: "Change" }).click();
+    const upkeep = page.getByRole("dialog");
+    await upkeep.getByLabel("Maintenance day").selectOption("1");
+    await upkeep.getByLabel("Start", { exact: true }).selectOption(String(23 * 60 + 30));
+    await upkeep.getByLabel("Length", { exact: true }).selectOption("60");
+    await upkeep.getByRole("switch", { name: /^Apply engine patches automatically/ }).uncheck();
+    assert.ok(await upkeep.getByRole("switch", { name: /^Test the latest backup every week/ }).isChecked(), "restore drills stay on");
+    await upkeep.getByRole("button", { name: "Save maintenance" }).click();
+    await upkeepRow.getByText("Tuesday 23:30 – Wednesday 00:30 UTC").waitFor({ timeout: 30000 });
+    await upkeepRow.getByText("You apply patches.").waitFor();
+    const drillRow = page.locator(".set-row").filter({ hasText: /^Restore drills/ });
+    await drillRow.getByText("Weekly, in the maintenance window").waitFor();
     // Point-in-time recovery: archiving starts with a restart, then the first base backup opens the window.
     const pitrRow = page.locator(".set-row").filter({ hasText: "Point-in-time recovery" });
     await pitrRow.getByRole("switch").check();
@@ -234,6 +259,11 @@ async function run() {
     await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("button", { name: "Take snapshot" }).click();
     await page.getByText(`Snapshot of ${name} saved`, { exact: false }).waitFor({ timeout: 120000 });
+    // A restore drill opens the newest backup in a database of its own, then marks it verified.
+    await page.getByRole("button", { name: "Test restore" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Test restore" }).click();
+    await page.getByText(`The newest backup of ${name} opened with`, { exact: false }).waitFor({ timeout: 300000 });
+    await page.locator('td[data-label="Restore test"]').getByText("Verified").first().waitFor({ timeout: 30000 });
 
     // Modify with a deferred apply, then reboot to apply it.
     await page.getByRole("link", { name: "Modify" }).first().click();
@@ -280,7 +310,7 @@ async function run() {
     await page.locator('nav#nav [data-nav="settings"]').click();
     await page.waitForURL(/#\/settings\/backup-storage$/);
     const settingsMenu = page.getByRole("navigation", { name: "Settings" });
-    for (const section of ["Backup storage", "Notifications", "Users", "Security", "Audit log", "Updates", "Account"]) {
+    for (const section of ["Backup storage", "Alarms", "Notifications", "Users", "Security", "Audit log", "Updates", "Account"]) {
       await settingsMenu.getByRole("link", { name: section, exact: true }).waitFor();
     }
     assert.equal(await page.locator('nav#nav [data-nav="settings"]').getAttribute("aria-current"), "page");
@@ -320,6 +350,69 @@ async function run() {
     await page.getByText("Cloudflare R2", { exact: true }).click();
     assert.equal(await page.getByLabel("Region", { exact: true }).inputValue(), "auto");
     assert.ok((await page.getByLabel("Endpoint URL").inputValue()).includes("r2.cloudflarestorage.com"));
+    // Encryption: turned on with a new key, whose recovery key shows once and
+    // must be kept before the dialog closes; then turned off again.
+    const control = compose("ps", "-q", "openrds");
+    const controlNet = execFileSync("docker", ["inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}", control], { encoding: "utf8" }).trim().split(" ")[0];
+    execFileSync("docker", ["run", "-d", "--name", gateway.name, "--network", controlNet, "-e", "ROOT_ACCESS_KEY=ui-access", "-e", "ROOT_SECRET_KEY",
+      "versity/versitygw:latest", "posix", "/tmp"], { env: { ...process.env, ROOT_SECRET_KEY: gateway.secret } });
+    execFileSync("docker", ["exec", gateway.name, "mkdir", "-p", `/tmp/${gateway.bucket}`]);
+    for (let i = 0; ; i++) { // the gateway takes a moment to listen
+      try {
+        await api("storage", "PUT", { provider: "other", endpoint: `http://${gateway.name}:7070`, region: "us-east-1", bucket: gateway.bucket, prefix: "ui/",
+          accessKeyId: "ui-access", secretAccessKey: gateway.secret, pathStyle: true });
+        break;
+      } catch (err) { if (i > 30) throw err; await new Promise(resolve => setTimeout(resolve, 1000)); }
+    }
+    await page.reload();
+    const encryption = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Encryption" }) });
+    await encryption.getByText("Off. Copies are stored as they are", { exact: false }).waitFor();
+    await encryption.getByRole("button", { name: "Turn on encryption" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Turn on encryption" }).click();
+    const reveal = page.getByRole("dialog", { name: "Save your recovery key" });
+    const shown = (await reveal.locator(".key-reveal pre").textContent()).trim();
+    assert.match(shown, /^ORK1(-[A-Z2-7]{5}){11}$/);
+    assert.equal(await reveal.getByRole("button", { name: "Close" }).count(), 0, "the key dialog closes only once the key is kept");
+    assert.ok(await reveal.getByRole("button", { name: "Done" }).isDisabled());
+    const [keyFile] = await Promise.all([page.waitForEvent("download"), reveal.getByRole("button", { name: "Download as a file" }).click()]);
+    assert.match(keyFile.suggestedFilename(), /^openrds-recovery-key-[0-9a-f]{8}\.txt$/);
+    assert.ok(readFileSync(await keyFile.path(), "utf8").includes(shown), "the file holds the recovery key");
+    await reveal.getByLabel(/I saved the recovery key/).check();
+    await reveal.getByRole("button", { name: "Done" }).click();
+    await encryption.getByText("Encrypted, AES-256").waitFor({ timeout: 30000 });
+    await encryption.getByRole("button", { name: "Turn off" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Turn off" }).click();
+    await encryption.getByText("Off. Copies are stored as they are", { exact: false }).waitFor({ timeout: 30000 });
+    await api("storage", "DELETE");
+
+    // Alarms: the recommended set watches every database; add one for this
+    // database, turn it off, then delete it.
+    await settingsMenu.getByRole("link", { name: "Alarms", exact: true }).click();
+    await page.getByRole("heading", { name: "Alarms", level: 1 }).waitFor();
+    const alarms = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: /^Alarms/ }) });
+    const alarmCell = (title) => alarms.locator('td[data-label="Alarm"]').filter({ hasText: title });
+    await alarmCell("CPU above 90%").waitFor();
+    await alarmCell("Data volume above 85% full").waitFor();
+    await page.getByRole("button", { name: "Add alarm" }).first().click();
+    const alarm = page.getByRole("dialog");
+    await alarm.getByLabel("Metric").selectOption("connections");
+    await alarm.getByLabel("Threshold").fill("95");
+    await alarm.getByLabel("Severity").selectOption("critical");
+    await alarm.getByText("Chosen databases", { exact: true }).click();
+    await alarm.getByRole("button", { name: "Add alarm" }).click();
+    await alarm.getByText("Choose at least one database.").waitFor();
+    await alarm.getByText(name, { exact: true }).click();
+    await alarm.getByRole("button", { name: "Add alarm" }).click();
+    await alarm.waitFor({ state: "hidden" });
+    const added = alarms.getByRole("row").filter({ hasText: "Connections above 95% of the maximum" });
+    await added.getByRole("link", { name, exact: true }).waitFor();
+    await added.getByText("Critical", { exact: true }).waitFor();
+    await added.getByRole("switch").click();
+    await added.getByText("Off", { exact: true }).waitFor();
+    await added.getByRole("button", { name: /More actions for/ }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await added.waitFor({ state: "detached" });
 
     // Notifications: a channel whose test message cannot arrive is not saved.
     await settingsMenu.getByRole("link", { name: "Notifications", exact: true }).click();
@@ -329,6 +422,8 @@ async function run() {
     await channel.getByText("Webhook", { exact: true }).click();
     await channel.getByLabel("Name", { exact: true }).fill("ci hook");
     await channel.getByLabel("Webhook URL").fill(`http://127.0.0.1:${await freePort()}/hook`);
+    assert.ok(await channel.getByRole("checkbox", { name: /^Alarms/ }).isChecked(), "new channels receive alarms");
+    assert.ok(await channel.getByRole("checkbox", { name: /^Maintenance/ }).isChecked(), "new channels hear about engine patches");
     await channel.getByRole("button", { name: "Send test and add" }).click();
     await channel.getByText("The test message did not arrive", { exact: false }).waitFor();
     await channel.getByRole("button", { name: "Cancel" }).click();
@@ -357,6 +452,11 @@ async function run() {
     await thisVersion.getByText(/^[0-9a-f]{7}( · .+)?$/).waitFor();
     await page.getByRole("button", { name: "Check now" }).click();
     await thisVersion.getByText(/just now|min ago/).waitFor({ timeout: 120000 });
+    // Engine patches list the images databases run. No check here: it downloads them.
+    const enginePatches = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: /^Engine patches/ }) });
+    await enginePatches.getByRole("button", { name: "Check for patches" }).waitFor();
+    const image = enginePatches.getByRole("row").filter({ has: page.locator("code", { hasText: "postgres:18-alpine" }) });
+    await image.getByRole("link", { name, exact: true }).waitFor();
     await settingsMenu.getByRole("link", { name: "Account", exact: true }).click();
     await page.getByText("This browser", { exact: true }).waitFor();
 
@@ -444,9 +544,12 @@ async function run() {
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await page.getByRole("heading", { name: "Open your workspace" }).waitFor();
     assert.deepEqual(errors, []);
-    console.log("Browser: first-run setup, create with parameters and tags, overview, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, settings menu, backups tabs, servers, notifications, security settings, audit log, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, invite and viewer role, mobile layout and sign out passed.");
+    console.log("Browser: first-run setup, create with parameters and tags, overview, maintenance window and engine patches, restore drill, backup encryption and its recovery key, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, settings menu, backups tabs, servers, notifications, security settings, audit log, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, invite and viewer role, mobile layout and sign out passed.");
   } finally {
     await browser.close();
+    if ((await api("storage")).bucket === gateway.bucket) await api("storage", "DELETE");
+    try { execFileSync("docker", ["rm", "-f", gateway.name], { stdio: "ignore" }); } catch { /* never started */ }
+    try { compose("exec", "-T", "openrds", "rm", "-f", "/var/lib/openrds/backup-keys.json"); } catch { /* no keys */ }
     for (const db of await api("instances")) if (db.name === name) await api(`instances/${name}`, "DELETE");
     for (const b of await api("backups")) if (b.name === name) await api(`backups/${b.id}`, "DELETE");
     for (const u of await api("users")) if ([admin.username, viewer.username].includes(u.username)) await api(`users/${u.id}`, "DELETE");

@@ -1,6 +1,6 @@
 // Create, restore and modify pages: numbered sections like a console wizard,
 // with a summary that shows what the request will do to the host.
-import { h, icon, engineLogo, btn, api, alertBox, setAlert, mib, nextId, windowLabel, scheduleLabel, plural, bytes, keyValues, isLive, modal, toast, help } from "./lib.mjs";
+import { h, icon, engineLogo, btn, api, alertBox, setAlert, mib, nextId, windowLabel, scheduleLabel, maintenanceLabel, plural, bytes, keyValues, isLive, modal, toast, help } from "./lib.mjs";
 import { state, loadEngines, engine, instance, track, sync, go } from "./store.mjs";
 import { servers, multiServer, roomOf } from "./servers.mjs";
 
@@ -62,6 +62,46 @@ function parseWindow(w) {
   return { start, length: (end - start + 1440) % 1440 || 30 };
 }
 const formatWindow = (start, length) => `${hhmm(start)}-${hhmm(start + length)}`;
+
+// Weekly maintenance windows, as RDS writes them: sun:04:00-sun:04:30 (UTC).
+const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const DAY_TITLES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const MAINTENANCE_LENGTHS = [30, 60, 120, 180, 240];
+const WEEK = 7 * 1440;
+const DEFAULT_MAINTENANCE = "sun:04:00-sun:04:30";
+function parseMaintenance(w) {
+  const m = /^([a-z]{3}):(\d\d):(\d\d)-([a-z]{3}):(\d\d):(\d\d)$/.exec(w || "");
+  if (!m || !WEEKDAYS.includes(m[1]) || !WEEKDAYS.includes(m[4])) return { day: 6, start: 240, length: 30 };
+  const at = (d, hh, mm) => WEEKDAYS.indexOf(d) * 1440 + +hh * 60 + +mm;
+  const from = at(m[1], m[2], m[3]);
+  return { day: Math.floor(from / 1440), start: from % 1440, length: (at(m[4], m[5], m[6]) - from + WEEK) % WEEK || 30 };
+}
+function formatMaintenance(day, start, length) {
+  const end = (day * 1440 + start + length) % WEEK;
+  return `${WEEKDAYS[day]}:${hhmm(start)}-${WEEKDAYS[Math.floor(end / 1440)]}:${hhmm(end % 1440)}`;
+}
+
+// The day, start and length of a maintenance window, and whether patches apply in it.
+function maintenanceFields(window, autoPatch, restoreDrills, onChange = () => {}) {
+  const w = parseMaintenance(window);
+  const day = select(DAY_TITLES.map((title, i) => [i, title]), w.day);
+  const start = select(Array.from({ length: 48 }, (_, i) => [i * 30, `${hhmm(i * 30)} UTC`]), w.start);
+  const length = select([...new Set([...MAINTENANCE_LENGTHS, w.length])].sort((a, b) => a - b).map(m => [m, m < 60 ? `${m} minutes` : plural(m / 60, "hour")]), w.length);
+  const auto = h("input", { type: "checkbox", class: "switch", role: "switch", checked: Boolean(autoPatch), id: nextId("autopatch") });
+  const drills = h("input", { type: "checkbox", class: "switch", role: "switch", checked: Boolean(restoreDrills), id: nextId("drills") });
+  [day, start, length, auto, drills].forEach(c => c.addEventListener("change", onChange));
+  return {
+    el: h("div", { class: "stack-gap" },
+      h("label", { class: "check", for: auto.id }, auto, h("span", null, h("strong", null, "Apply engine patches automatically"),
+        h("small", null, "In the maintenance window, after a snapshot. Off: OpenRDS tells you when one is ready, and you apply it."))),
+      h("label", { class: "check", for: drills.id }, drills, h("span", null, h("strong", null, "Test the latest backup every week"),
+        h("small", null, "In the maintenance window, OpenRDS restores it into a temporary database, checks it opens, then deletes it."))),
+      h("div", { class: "form-grid cols-3" }, field("Maintenance day", day, { explain: "A weekly window, in UTC, for engine patches and restore drills." }), field("Start", start), field("Length", length))),
+    window: () => formatMaintenance(Number(day.value), Number(start.value), Number(length.value)),
+    autoPatch: () => auto.checked,
+    restoreDrills: () => drills.checked,
+  };
+}
 
 // Stagger new windows so databases on one host do not all back up at once.
 function freeWindow() {
@@ -255,7 +295,7 @@ function databaseForm({ mode, eng, initial, source }) {
     sections.push(section(++n, "Engine", null, keyValues([["Engine", eng.title], ["Source snapshot", `${source.name} · ${source.version ? `${eng.title} ${source.version} · ` : ""}${new Date(source.createdAt).toLocaleString()}`]]), versionField()));
   } else {
     sections.push(section(++n, "Engine", null, keyValues([["Engine", `${eng.title} ${initial.version}`], ["DB identifier", initial.name]]),
-      h("p", { class: "muted" }, "To upgrade, use Upgrade on the Configuration tab.")));
+      h("p", { class: "muted" }, "To upgrade, use Upgrade on the Settings tab.")));
   }
 
   // Settings
@@ -314,7 +354,7 @@ function databaseForm({ mode, eng, initial, source }) {
     sections.push(section(++n, "Storage", null, quotaChip, fields.disk));
   } else {
     sections.push(section(++n, "Storage", null, keyValues([["Data volume limit", v.diskGiB ? `${v.diskGiB} GiB` : "Uncapped"]]),
-      h("p", { class: "muted" }, v.diskGiB ? "Resize it on the Configuration tab while stopped." : "To add a limit, restore a snapshot into a new database.")));
+      h("p", { class: "muted" }, v.diskGiB ? "Resize it on the Settings tab while stopped." : "To add a limit, restore a snapshot into a new database.")));
   }
 
   // Connectivity
@@ -347,6 +387,11 @@ function databaseForm({ mode, eng, initial, source }) {
   [retention, start, length, frequency.control].forEach(c => c.addEventListener("change", syncBackup));
   syncBackup();
   sections.push(section(++n, "Backup", null, fields.retention, frequency, windowFields));
+
+  // Maintenance
+  const upkeep = maintenanceFields(v.maintenance, v.autoPatch, v.restoreDrills, () => { v.maintenance = upkeep.window(); v.autoPatch = upkeep.autoPatch(); v.restoreDrills = upkeep.restoreDrills(); changed(); });
+  v.maintenance = upkeep.window();
+  sections.push(section(++n, "Maintenance", null, upkeep.el));
 
   // Additional configuration
   let params = parameterEditor(eng, v.parameters);
@@ -394,7 +439,7 @@ function databaseForm({ mode, eng, initial, source }) {
     return {
       name: v.name, engine: eng.key, version: v.version, port: v.port, cpus: v.cpus || 0, memoryMiB: v.memoryMiB || 0, diskGiB: v.diskGiB || 0,
       backupRetentionDays: v.retention, backupWindow: v.window, backupIntervalHours: v.interval || 24, deletionProtection: v.protection, requireTLS: Boolean(v.tls),
-      tags: tags.value(), parameters: params.value(),
+      maintenanceWindow: v.maintenance, autoPatch: Boolean(v.autoPatch), restoreDrills: Boolean(v.restoreDrills), tags: tags.value(), parameters: params.value(),
       ...(mode !== "modify" && v.server && v.server !== "local" ? { server: v.server } : {}),
     };
   }
@@ -432,6 +477,8 @@ function databaseForm({ mode, eng, initial, source }) {
       multiServer() && ["Server", serverInfo()?.name || "This server"],
       ["Endpoint", `127.0.0.1:${spec.port || "—"}`],
       ["Automated backups", spec.backupRetentionDays ? `${plural(spec.backupRetentionDays, "day")} · ${scheduleLabel(spec.backupWindow, spec.backupIntervalHours)}` : "Off"],
+      ["Maintenance", `${maintenanceLabel(spec.maintenanceWindow)} · ${spec.autoPatch ? "patches applied automatically" : "you apply patches"}`],
+      ["Restore drills", spec.restoreDrills ? (spec.backupRetentionDays ? "Weekly, in the maintenance window" : "Weekly, once there are backups") : "Off"],
       ["Deletion protection", spec.deletionProtection ? "On" : "Off"],
       ["Encryption", spec.requireTLS ? "TLS required" : eng.key === "valkey" ? "Plain text" : "TLS available"],
       ["Parameters", Object.keys(spec.parameters).length ? plural(Object.keys(spec.parameters).length, "custom value") : "Engine defaults"],
@@ -485,7 +532,7 @@ export async function createView() {
   preferred = null;
   const start = freeWindow();
   const t = TEMPLATES.production;
-  const f = databaseForm({ mode: "create", eng: first, initial: { engine: first.key, version: first.defaultVersion, template: "production", size: t.size, cpus: 2, memoryMiB: 4096, port: suggestPort(first.key), retention: t.retention, window: formatWindow(start, 30), protection: t.protection, tags: {}, parameters: {} } });
+  const f = databaseForm({ mode: "create", eng: first, initial: { engine: first.key, version: first.defaultVersion, template: "production", size: t.size, cpus: 2, memoryMiB: 4096, port: suggestPort(first.key), retention: t.retention, window: formatWindow(start, 30), maintenance: DEFAULT_MAINTENANCE, autoPatch: true, restoreDrills: true, protection: t.protection, tags: {}, parameters: {} } });
   f.form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const spec = f.read();
@@ -503,7 +550,7 @@ export async function restoreView(id) {
   const eng = engine(b.engine);
   let name = `${b.name.slice(0, 32)}-restore`;
   for (let i = 2; state.instances?.some(d => d.name === name); i++) name = `${b.name.slice(0, 30)}-restore${i}`;
-  const f = databaseForm({ mode: "restore", eng, source: b, initial: { name, engine: b.engine, version: b.version, size: sizeName(b.cpus || 0, b.memoryMiB || 0), cpus: b.cpus || 0, memoryMiB: b.memoryMiB || 0, diskGiB: b.diskGiB || 0, port: suggestPort(b.engine), retention: 7, window: formatWindow(freeWindow(), 30), protection: false, tags: {}, parameters: b.parameters || {} } });
+  const f = databaseForm({ mode: "restore", eng, source: b, initial: { name, engine: b.engine, version: b.version, size: sizeName(b.cpus || 0, b.memoryMiB || 0), cpus: b.cpus || 0, memoryMiB: b.memoryMiB || 0, diskGiB: b.diskGiB || 0, port: suggestPort(b.engine), retention: 7, window: formatWindow(freeWindow(), 30), maintenance: DEFAULT_MAINTENANCE, autoPatch: true, restoreDrills: true, protection: false, tags: {}, parameters: b.parameters || {} } });
   f.form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const spec = f.read();
@@ -522,7 +569,7 @@ export async function modifyView(name) {
   const d = instance(name);
   if (!d) return { el: h("div", null, heading("Database not found", "It may have been deleted."), h("a", { class: "btn", href: "#/databases" }, "Back to databases")), title: "Modify", nav: "databases", crumbs: [["Databases", "#/databases"], ["Modify"]] };
   const eng = engine(d.engine);
-  const f = databaseForm({ mode: "modify", eng, initial: { name: d.name, engine: d.engine, version: d.version, size: sizeName(d.cpus, d.memoryMiB), cpus: d.cpus, memoryMiB: d.memoryMiB, diskGiB: d.diskGiB, port: d.port, retention: d.backupRetentionDays, window: d.backupWindow, interval: d.backupIntervalHours, protection: d.deletionProtection, tls: d.requireTLS, tags: d.tags || {}, parameters: d.parameters || {} } });
+  const f = databaseForm({ mode: "modify", eng, initial: { name: d.name, engine: d.engine, version: d.version, size: sizeName(d.cpus, d.memoryMiB), cpus: d.cpus, memoryMiB: d.memoryMiB, diskGiB: d.diskGiB, port: d.port, retention: d.backupRetentionDays, window: d.backupWindow, interval: d.backupIntervalHours, maintenance: d.maintenanceWindow, autoPatch: d.autoPatch, restoreDrills: d.restoreDrills, protection: d.deletionProtection, tls: d.requireTLS, tags: d.tags || {}, parameters: d.parameters || {} } });
   f.form.addEventListener("submit", (e) => {
     e.preventDefault();
     const spec = f.read();
@@ -548,6 +595,9 @@ function review(d, spec) {
     diff("Backup window", windowLabel(d.backupWindow), windowLabel(spec.backupWindow), "backupWindow", spec.backupWindow);
     diff("Backup frequency", frequencyLabel(d.backupIntervalHours), frequencyLabel(spec.backupIntervalHours), "backupIntervalHours", spec.backupIntervalHours);
   }
+  diff("Maintenance window", maintenanceLabel(d.maintenanceWindow), maintenanceLabel(spec.maintenanceWindow), "maintenanceWindow", spec.maintenanceWindow);
+  diff("Engine patches", d.autoPatch ? "Automatic" : "You apply them", spec.autoPatch ? "Automatic" : "You apply them", "autoPatch", spec.autoPatch);
+  diff("Restore drills", d.restoreDrills ? "Weekly" : "Off", spec.restoreDrills ? "Weekly" : "Off", "restoreDrills", spec.restoreDrills);
   diff("Deletion protection", d.deletionProtection ? "On" : "Off", spec.deletionProtection ? "On" : "Off", "deletionProtection", spec.deletionProtection);
   diff("Require TLS", d.requireTLS ? "On" : "Off", spec.requireTLS ? "On" : "Off", "requireTLS", spec.requireTLS);
   if (!same(d.parameters, spec.parameters)) { rows.push(["Engine parameters", mapLabel(d.parameters), mapLabel(spec.parameters)]); body.parameters = spec.parameters; }
@@ -589,4 +639,4 @@ function review(d, spec) {
 }
 
 // Shared with the settings editors on the database page.
-export { SIZES, RETENTION, LENGTHS, parseWindow, formatWindow, hhmm, field, choiceCards, select, frequencyField };
+export { SIZES, RETENTION, LENGTHS, parseWindow, formatWindow, hhmm, field, choiceCards, select, frequencyField, maintenanceFields };

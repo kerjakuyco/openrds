@@ -75,6 +75,15 @@ type instanceSpec struct {
 	// from these sources.
 	PrivateAccess   bool           `json:"privateAccess,omitempty"`
 	PrivateFirewall []firewallRule `json:"privateFirewall,omitempty"`
+	// The weekly UTC window for engine patches, like "sun:04:00-sun:04:30";
+	// empty in records from before windows existed, which use the default.
+	MaintenanceWindow string `json:"maintenanceWindow,omitempty"`
+	// Apply engine patches in the maintenance window. Off, OpenRDS only says
+	// a patch is ready. New databases have it on; older ones off.
+	AutoPatch bool `json:"autoPatch"`
+	// Weekly restore drills in the maintenance window; nil means on, also
+	// for databases from before drills existed. See drills.go.
+	RestoreDrills *bool `json:"restoreDrills,omitempty"`
 }
 
 // The container settings that change only when Compose recreates the database.
@@ -118,9 +127,16 @@ type record struct {
 	Layout  int            `json:"layout,omitempty"` // of the running container; see currentLayout
 	// Which data volume holds the data: an engine upgrade moves it to a new one.
 	DataGeneration int `json:"dataGeneration,omitempty"`
+	// The build of the engine image it runs, pinned by digest, so a newer
+	// download of the same tag changes nothing until a patch is applied. Nil
+	// until known: such a database runs whatever its tag names.
+	Image *imageBuild `json:"image,omitempty"`
 	// While an upgrade restores data, the new container has no host port and
 	// another network name, so clients cannot reach a half-filled database.
 	staging bool
+	// A restore drill's database: no host port, a project of its own, and
+	// never saved, so the source's record stays as it is.
+	drill bool
 	// Read replicas: the source a replica follows, and the password replicas
 	// connect with (a source's own; a replica sees its source's).
 	ReplicaOf           string `json:"replicaOf,omitempty"`
@@ -151,11 +167,15 @@ type manager struct {
 	quotaCache  quotaCache
 	history     history
 	offsite     offsiteState
+	keys        keyState   // the keys that seal and open copies in storage; see crypt.go
+	drills      drillState // restore drills: the latest of each database, and those running
 	tlsMu       sync.Mutex
 	ca          *authority
 	gateway     string // image for public-access gateways, once found
 	space       func(path string) (free, total uint64, ok bool)
 	alerts      alertState
+	alarms      alarmState // metric alarms that fire now; see alarms.go
+	patches     patchState // the newest engine builds and their checks; see patches.go
 	pitr        pitrState
 	replication replicationState
 	servers     serverState
@@ -181,6 +201,7 @@ func openManager(dir, templates string, docker dockerRunner) (*manager, error) {
 	}
 	m := &manager{dir: dir, templates: templates, docker: docker, busy: make(map[string]bool), attempts: make(map[string]time.Time), space: diskSpace}
 	m.history.init(filepath.Join(dir, "metrics.json"), defaultSampleInterval)
+	m.patches.every = patchInterval()
 	m.audit = newAuditLog(filepath.Join(dir, "audit"), func() int { return m.security().AuditRetentionDays })
 	return m, nil
 }
@@ -306,6 +327,9 @@ func checkSpec(s instanceSpec) error {
 	if _, _, ok := parseWindow(s.BackupWindow); s.BackupWindow != "" && !ok {
 		return fail(400, "Use a UTC backup window such as 03:00-03:30 that lasts at least 30 minutes.")
 	}
+	if _, _, ok := parseMaintenance(s.MaintenanceWindow); s.MaintenanceWindow != "" && !ok {
+		return fail(400, "Use a weekly UTC maintenance window such as sun:04:00-sun:04:30 that lasts from 30 minutes to 24 hours.")
+	}
 	if len(s.Tags) > maxTags {
 		return fail(400, fmt.Sprintf("Use at most %d tags.", maxTags))
 	}
@@ -371,11 +395,15 @@ func (m *manager) begin(name string, create *instanceSpec, restoring bool) (reco
 		return r, nil, errUpdating
 	}
 	if create != nil {
+		create.MaintenanceWindow = strings.ToLower(strings.TrimSpace(create.MaintenanceWindow))
 		if err := checkSpec(*create); err != nil {
 			return r, nil, err
 		}
 		if create.BackupWindow == "" {
 			create.BackupWindow = defaultBackupWindow
+		}
+		if create.MaintenanceWindow == "" {
+			create.MaintenanceWindow = defaultMaintenanceWindow
 		}
 		if create.BackupIntervalHours == 24 {
 			create.BackupIntervalHours = 0 // daily, stored as records from before intervals
