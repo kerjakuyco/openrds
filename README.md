@@ -76,7 +76,7 @@ A database keeps its version until you upgrade it: **Upgrade** moves it to a new
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/network.png" alt="Connectivity and security with public access through an IP allowlist"><p align="center"><b>Public access and firewall</b></p></td>
-    <td width="50%"><img src="docs/images/storage.png" alt="Settings → Backup storage connected to an S3-compatible bucket"><p align="center"><b>S3 backup storage</b></p></td>
+    <td width="50%"><img src="docs/images/storage.png" alt="Settings → Backup storage connected to an S3-compatible bucket, with every copy encrypted"><p align="center"><b>Encrypted S3 backup storage</b></p></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/servers.png" alt="The Servers page: each server's status, capacity and databases, and a card to add another"><p align="center"><b>Servers</b></p></td>

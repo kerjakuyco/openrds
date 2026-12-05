@@ -181,7 +181,7 @@ Backups are stored on the server, so they're lost if the server is. Keep a copy 
 3. Enter the bucket and the keys, then click **Test connection** and **Save and start copying**.
 4. Under **Encryption**, click **Turn on encryption**. OpenRDS shows a **recovery key** once: download it or copy it into your password manager, then tick that you saved it. Copies are encrypted on the server before they're uploaded, and only that key opens them somewhere else.
 
-![Connect S3-compatible backup storage](images/storage.png)
+![S3-compatible backup storage with encryption on](images/storage.png)
 
 From then on, every backup is copied to the bucket. If you ever lose the server, see [Move to a new server](#move-to-a-new-server).
 
