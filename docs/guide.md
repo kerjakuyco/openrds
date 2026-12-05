@@ -2,7 +2,7 @@
 
 How to create, secure, change, back up and monitor databases with OpenRDS. New to servers? Start with the [install guide](install.md).
 
-**Contents:** [Create and connect](#create-and-connect) · [Engine versions](#engine-versions) · [Access and security](#access-and-security) · [Servers](#servers) · [Connection pooling](#connection-pooling) · [Read replicas](#read-replicas) · [Modify, reboot and protect](#modify-reboot-and-protect) · [Backups and snapshots](#backups-and-snapshots) · [Accounts and roles](#accounts-and-roles) · [Updates](#updates) · [Notifications](#notifications) · [Monitor and operate](#monitor-and-operate) · [Where state lives](#where-state-lives)
+**Contents:** [Create and connect](#create-and-connect) · [Engine versions](#engine-versions) · [Access and security](#access-and-security) · [Servers](#servers) · [Disks and storage](#disks-and-storage) · [Connection pooling](#connection-pooling) · [Read replicas](#read-replicas) · [Modify, reboot and protect](#modify-reboot-and-protect) · [Backups and snapshots](#backups-and-snapshots) · [Accounts and roles](#accounts-and-roles) · [Updates](#updates) · [Notifications](#notifications) · [Monitor and operate](#monitor-and-operate) · [Where state lives](#where-state-lives)
 
 ## Create and connect
 
@@ -80,9 +80,61 @@ OpenRDS runs databases on more than one machine. The console stays on its own se
 - **Choose the server** when you create or restore a database; the form starts with the reachable server that has the most memory not yet given to databases, and shows that server's capacity. A database stays on its server until you move it.
 - **Move a database** with **Move** next to its server, or **Actions → Move to another server**. Pick the server from cards that show how the copy connects, see the new address, and confirm; the database page then shows each step (Copy, Catch up, Switch, Clean up). A read replica on the target server copies it while it runs and follows it. At the switch, writes pause (PostgreSQL makes new transactions read-only and ends client sessions so they reconnect read-only, MySQL turns on `super_read_only`, Valkey pauses writes) until the copy has every change, usually a second; the copy is promoted and takes the database's name, users and passwords, settings, backups, tags and protection, and its port when that port is free on the target. In a test with writes every 100 ms, the longest gap was under 6 seconds. Apps then connect to the new server's address. The old copy is removed once the moved database runs; if anything fails before that, the database keeps running where it was and takes writes again. The copy needs a route like any replica on another server (private network, or the source's public access). A database with read replicas moves after you promote or delete them, and its point-in-time recovery window starts again with a new base backup. Ports only need to be free on their own server, so the same port can be used on two servers. Read replicas can run on any server (see [Read replicas](#read-replicas)).
 - **Private access** reaches a database from your other servers over a private network (a cloud VPC, WireGuard or Tailscale). Give the server its private IPv4 address on the **Servers** page, then turn on **Private access** under **Connect → Edit network**. A gateway on that address and the database's port forwards only the sources you allow; by default the private ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `100.64.0.0/10`. The connection guide adds a **From the private network** string, and the database's certificate names the server's private and public addresses, so `verify-full` works over the private network too. Servers without a private address use public access instead.
-- The **Servers** page has a card per server: online or offline, its CPUs, the memory given to its databases, its addresses, whether it supports disk limits, and its databases. The **Databases** list shows each database's server and filters by it, and each database shows its server with a **Move** shortcut. A server's **public address** is the default public endpoint for its databases.
+- The **Servers** page has a card per server: online or offline, its CPUs, the memory given to its databases, its addresses, its disks and their free space (see [Disks and storage](#disks-and-storage)), whether it supports storage limits, and its databases. The **Databases** list shows each database's server and filters by it, and each database shows its server with a **Move** shortcut. A server's **public address** is the default public endpoint for its databases.
 - **Losing a server.** If OpenRDS can't reach a server, its databases show **Server unreachable**, other servers keep working, and Events and notifications report it, and again when it is back. Capped databases a server's restart left stopped start again once their disk is attached.
 - A server with databases can't be removed: delete them, or move them with a snapshot, first. Removing a server forgets its host key; remove the console's key from its `authorized_keys` too.
+
+## Disks and storage
+
+A server usually comes with one disk. Providers sell more storage as **volumes** you attach to it: Hetzner Volumes, DigitalOcean Volumes, Amazon EBS, Linode Block Storage and others. OpenRDS puts them to work from the console, with no commands on the server: add a volume once, keep databases on it, move databases between disks, and grow it when it fills up.
+
+![A server's disks: the system disk, two added disks with their databases, and a new volume ready to add](images/disks.png)
+
+### Add a disk
+
+1. **Attach a volume** to the server at your provider. Skip any option to format or mount it: OpenRDS does that. If the provider did it anyway, **Add as is** works too.
+2. **Open the server's Disks page:** **Servers**, then **Disks** on the server's card. New volumes show under **Found on this server**. Not there yet? Choose **Check again**.
+3. **Add it.** OpenRDS suggests a name, such as the provider's volume name; any name that helps you tell disks apart works. The buttons depend on what's on the volume:
+
+| Button | When | What happens |
+| --- | --- | --- |
+| **Format and add** | The volume is empty | Formats it with ext4 and mounts it at `/mnt/openrds/<id>`. Nothing is lost: it's empty. |
+| **Add, keep files** | It has an ext4 or XFS filesystem | Mounts it there and keeps its files. |
+| **Add as is** | You or your provider mounted it already | Uses it where it is. Mounting stays yours, so keep it in `/etc/fstab` to have it back after a restart. |
+| **Erase and add** | You don't need what's on it | Deletes everything on it, then formats it. You type the device name, such as `/dev/sdb`, to confirm. |
+
+OpenRDS never offers the disk the server runs from, Docker's own disk, swap, or a disk that LVM, RAID or encryption uses; the list says why it can't use one. Only admins add and change disks.
+
+A disk OpenRDS formats is mounted by its filesystem's ID, so it keeps working when the server names its devices differently after a restart. OpenRDS adds a line for it to `/etc/fstab`, marked `# openrds disk <id>`, and keeps the file as it was in `/etc/fstab.openrds-previous`. With systemd, Docker waits for the disk at boot; without systemd, OpenRDS mounts its disks when it starts, then starts their databases.
+
+### Put a database on a disk
+
+Once a server has more than one disk, **Create database** asks for a **Storage location**. It starts with the disk that has the most free space. Restores, read replicas, point-in-time copies and moves to another server ask too.
+
+A database keeps all its data on its disk: its data volume is a folder under `openrds/` on the disk, or, with a [data volume limit](#limit-an-instances-disk-usage), a disk image there. **Storage** on the database page names the disk, and the Disks page lists each disk's databases.
+
+### Move a database to another disk
+
+On the database's **Settings** tab, choose **Move** beside **Storage location**, pick the disk, then when:
+
+- **Now:** OpenRDS stops the database, copies its data and starts it on the new disk. It's offline while it copies, and the dialog says how much there is to copy.
+- **In the maintenance window:** the same, in the database's next [maintenance window](#maintenance-and-engine-patches). Until then, **Cancel move** calls it off.
+
+The database keeps its endpoint, users, settings and backups, and a stopped database stays stopped. The old copy is deleted only after the move works. If anything fails, the database stays on its old disk with all its data, and starts again if it was running.
+
+![Moving a database to another disk, now or in the maintenance window](images/disk-move.png)
+
+### Grow a disk
+
+Resize the volume at your provider. OpenRDS notices and grows the disk within 5 minutes, or at once with **Grow now** on the Disks page. Databases keep running. This works for ext4 and XFS filling a whole volume, as OpenRDS formats it. On a volume with partitions, grow the partition and its filesystem yourself, for example with `growpart` and `resize2fs`.
+
+### When a disk goes missing
+
+If a disk is detached, or doesn't mount, the Disks page and the dashboard say so, and its databases don't start. OpenRDS also locks the empty folder where the disk belongs, so nothing fills the system disk by mistake. Attach the volume again, under any device name: OpenRDS mounts it within 5 minutes, or at once with **Mount now**, and starts the databases that couldn't start without it.
+
+### Stop using a disk
+
+**Stop using** in a disk's menu unmounts it and removes its `/etc/fstab` line. The files on it stay. Move its databases to another disk first. Then detach the volume at your provider.
 
 ## Connection pooling
 
@@ -151,11 +203,13 @@ Parameters are passed on the command line from a generated Compose override, so 
 
 ### Limit an instance’s disk usage
 
-Set **Data volume limit (GiB)** when creating or restoring an instance. For example, `20` (API: `"diskGiB": 20`) gives that database a fixed-size ext4 filesystem. Docker has no portable volume-size setting, so OpenRDS stores a sparse disk image in the `openrds_disk_images` volume, attaches it with a loop device, and mounts it through the normal local volume driver. Writes past the filesystem fail. Usable space is slightly less than the requested size because ext4 keeps its own metadata. The image is a ceiling, not reserved free space. Docker logs, image layers and OpenRDS backups are outside the cap. **Settings → Storage → Measure usage** estimates allocated data-file space on demand.
+Set **Data volume limit (GiB)** when creating or restoring an instance. For example, `20` (API: `"diskGiB": 20`) gives that database a fixed-size ext4 filesystem. Docker has no portable volume-size setting, so OpenRDS stores a sparse disk image in the `openrds_disk_images` volume (or in `openrds/images` on the [disk you chose](#disks-and-storage)), attaches it with a loop device, and mounts it through the normal local volume driver. Writes past the filesystem fail. Usable space is slightly less than the requested size because ext4 keeps its own metadata. The image is a ceiling, not reserved free space. Docker logs, image layers and OpenRDS backups are outside the cap. **Settings → Storage → Measure usage** estimates allocated data-file space on demand.
 
 This needs rootful Docker on Linux, because attaching the image uses a short-lived privileged helper (`openrds-disk-helper`). The database container itself stays unprivileged. Each capped database uses one loop device until it is deleted. After a server or Docker restart, OpenRDS reattaches those devices when it starts. Docker may try a capped database before that and give up when its disk is missing; OpenRDS then starts it and records **Start database after Docker restart** in Events. Databases you stopped yourself stay stopped. Rootless Docker and daemons that cannot create loop devices show **Limits not enforceable here** and reject a capped request before creating an instance. Leave the field blank (API: `diskGiB: 0`) for a regular volume.
 
-Stop a capped database and choose **Settings → Storage → Resize** to increase or decrease its limit. Growing extends the ext4 filesystem. Shrinking is refused when the data does not fit, and the previous size is kept. The database stays stopped until you start it again. A limit cannot be added to or removed from an existing volume in place: restore a backup into a new instance for that change. Restores inherit the source cap unless you override it; backups from before this feature default to uncapped.
+Choose **Settings → Storage → Resize** to change the limit. A bigger limit applies at once, while the database runs: OpenRDS grows the disk image and its ext4 filesystem. It needs that much more free space on the database's disk. To make the limit smaller, stop the database first; shrinking is refused when the data does not fit, and the previous size is kept. A limit cannot be added to or removed from an existing volume in place: restore a backup into a new instance for that change. Restores inherit the source cap unless you override it; backups from before this feature default to uncapped.
+
+**Storage autoscaling** raises the limit for you, like RDS storage autoscaling. Turn it on when you create a database, or under **Settings → Storage autoscaling**, and choose a maximum. When the volume is 90% full, OpenRDS raises the limit while the database runs: by a tenth, or enough to leave a fifth free if that's more, and never past the maximum. It checks every 5 minutes. **Events** records each change. When it can't grow the limit, say because the disk is full, it tells the **Disk space** notification channels and tries again an hour later.
 
 ## Backups and snapshots
 
@@ -372,13 +426,14 @@ Alarms watch your databases' metrics, like CloudWatch alarms on RDS. An alarm fi
 | **Connections above 80% of the maximum** | for 5 minutes: `max_connections`, or `maxclients` for Valkey |
 | **Replica lag above 60 s** | for 5 minutes, on read replicas |
 | **Data volume above 85% full** | for 5 minutes, on databases with a disk size |
+| **Disk above 85% full** | for 5 minutes, on each server's disks: the system disk and the [disks you added](#disks-and-storage) |
 | **Statement running over 30 min** | for a minute, on PostgreSQL and MySQL. It starts off, because analytics queries can run that long on purpose |
 
-Under **Settings → Alarms** everyone sees the alarms and what fires now. Admins add alarms, change a threshold, the span its average covers (1 minute to a day) and its severity (warning or critical), turn alarms off and delete them; **Restore recommended** brings back recommended alarms that were deleted. An alarm watches every database, the databases with all of some tags (such as `env=prod`), or the databases you pick.
+Under **Settings → Alarms** everyone sees the alarms and what fires now. Admins add alarms, change a threshold, the span its average covers (1 minute to a day) and its severity (warning or critical), turn alarms off and delete them; **Restore recommended** brings back recommended alarms that were deleted. An alarm watches every database, the databases with all of some tags (such as `env=prod`), or the databases you pick. A **Disk space** alarm watches every disk of every server instead, and links to the server's Disks page when it fires. Installs from before disk alarms existed get the recommended one once.
 
 A firing alarm shows on the dashboard under **Needs attention**, at the top of its database's page and in the database list. Firing and resolving are recorded in **Events** and sent to the notification channels that receive **Alarms**, once each: a metric that stays high doesn't send it again, and neither does a console restart or update. A database busy with an operation, such as a reboot, keeps its alarms as they are; a stopped one drops them without a message.
 
-Alarms use the readings the console takes for its charts, every 30 seconds by default (`OPENRDS_METRICS_INTERVAL`); data volume use is read every 5 minutes from its filesystem, which costs nothing like a scan of its files. An alarm waits until readings cover its span, and fires or resolves only when two readings in a row agree, so a short spike or the gap while a database restarts doesn't fire it. Alarms are kept in `alarms.json` in the control volume, and the ones firing in `alarm-state.json`.
+Alarms use the readings the console takes for its charts, every 30 seconds by default (`OPENRDS_METRICS_INTERVAL`); data volume and disk use are read every 5 minutes from their filesystems, which costs nothing like a scan of their files. An alarm waits until readings cover its span, and fires or resolves only when two readings in a row agree, so a short spike or the gap while a database restarts doesn't fire it. Alarms are kept in `alarms.json` in the control volume, and the ones firing in `alarm-state.json`.
 
 ## Notifications
 
@@ -389,7 +444,7 @@ Admins choose where OpenRDS sends problems under **Settings → Notifications**,
 | **Database health** | A database turns unhealthy, crashes and is restarted by Docker (with a separate message when it ran out of memory), keeps crashing while starting, or stops on its own; and when it is healthy again. |
 | **Alarms** | A metric alarm fires or resolves ([more](#alarms)). Channels set up before alarms existed receive them when they receive database health. |
 | **Failed operations** | Any operation in Events that failed, such as an automated backup, a [restore drill](#restore-drills), a restore or a copy to backup storage. The same failure is sent again only after 6 hours, so a copy retried every 10 minutes sends one message. |
-| **Disk space** | Free space for backups falls below twice the reserve, falls below the reserve so backups pause, and recovers. |
+| **Disk space** | Free space for backups falls below twice the reserve, falls below the reserve so backups pause, and recovers; or [storage autoscaling](#limit-an-instances-disk-usage) can't raise a limit. |
 | **Maintenance** | An engine patch is ready for a database that you patch yourself, once per build, or one applied in a maintenance window ([more](#maintenance-and-engine-patches)). Channels set up before engine patches existed receive it when they receive database health. |
 | **Security** | Sign-ins are locked after repeated failures, someone signs in with a recovery code, two-factor sign-in is turned off or reset, someone becomes an admin, security settings change, or an address outside the allowlist opens the console. The same lock or address is sent again only after an hour. Channels added before this kind existed don't include it: edit them to tick **Security**. |
 
@@ -404,7 +459,7 @@ For email, set up the server first: host, port, STARTTLS or TLS, an optional use
 | Console area | What you can do |
 | --- | --- |
 | **Getting started** | Follow a checklist that ticks itself off: create a database, connect an application, turn on automated backups, keep a copy off the VPS, and invite your team. It also explains the main ideas in plain language. A small card at the foot of the sidebar shows your progress until you finish or hide it. |
-| **Dashboard** | On a new server, pick an engine to create your first database. Afterwards, see your databases with live CPU and memory, recommendations (unhealthy databases, firing alarms, engine patches to apply, backups off or missing, backups that failed a restore drill, low disk space for backups, unencrypted backup copies, no notification channel, pending restarts, unprotected production databases, open or unencrypted public databases, a new version of OpenRDS), resources with CPU and memory allocation, and recent activity. |
+| **Dashboard** | On a new server, pick an engine to create your first database. Afterwards, see your databases with live CPU and memory, recommendations (unhealthy databases, firing alarms, engine patches to apply, backups off or missing, backups that failed a restore drill, low disk space for backups, a disk that's missing or nearly full, unencrypted backup copies, no notification channel, pending restarts, unprotected production databases, open or unencrypted public databases, a new version of OpenRDS), resources with CPU and memory allocation, and recent activity. |
 | **Databases** | Filter by name, port, tag, engine, status or server; sort by any column; select a database to preview it, and use **Modify** or **Actions** (start, stop, reboot, take snapshot, move, delete). Long lists show 50 at a time, with a source's replicas on its page. Each database page follows the RDS console: a summary, then tabs for its overview, how to connect, database users, monitoring, performance, backups, settings, and logs and events. |
 | **Backups** | Every recovery point, with tabs for **All**, **Snapshots** and **Automated**: restore, download, test a restore, keep or delete them, and see which ones a [restore drill](#restore-drills) verified. Pages of 50, sorted by any column and filtered by database. **Schedules** shows one row per database with its schedule, how many backups it keeps, its last and next backup, and a **Turn on** or **Change** button that edits the schedule in place. |
 | **Events** | Review the last 1,000 operations with who ran them and failure details, in pages of 50, filtered by database or user, outcome or text. The sidebar counts new failures since your last visit. |
@@ -447,5 +502,6 @@ Further down a database's page, its tabs stay at the top of the screen. On a pho
 - Each database has its own named data volume. Its internal Compose project name is in `instances/<name>.json` in the control volume. Treat this metadata as secret.
 - The control plane uses the host Docker socket to operate these projects and read their statistics, and Docker over SSH for other servers; anyone with shell access to the server, the API key or an administrator account is a trusted operator.
 - Other servers are in `servers/`, and the console's SSH key, pinned host keys and SSH settings in `ssh/`. The key opens Docker on every server, so treat the control volume as secret.
+- Disks you added are in `disks/`. A database on one keeps its data in `openrds/` at the disk's mount point: data volumes in `openrds/volumes/` and data volume limits in `openrds/images/`. OpenRDS's lines in `/etc/fstab` start with `# openrds disk`, and the file as it was before the last change is `/etc/fstab.openrds-previous`.
 - To update: choose **Update now** under **Settings → Updates**, run the install command again, or pull your chosen revision and run `sh install.sh`. Rebuilding the dashboard preserves existing database containers, volumes, and credentials. Existing databases keep automated backups off until you set a retention period. `docker compose down` in the checkout stops the dashboard; **`down -v` also deletes the control volume**.
 - To rotate the API key, choose **Rotate key** under **Settings → Security**, or run `docker compose exec openrds openrds rotate-api-key`. Browsers that signed in with the old key sign in again; people who signed in with a password stay signed in. To sign everyone out, run `docker compose stop openrds`, `docker compose run --rm --no-deps --entrypoint rm openrds /var/lib/openrds/sessions.json`, then `docker compose up -d`.

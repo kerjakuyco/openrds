@@ -20,6 +20,8 @@ How big a server? Each database gets the memory you give it, so add them up:
 
 Backups are full copies, kept on the same disk until they expire, so leave room for them: a 2 GB database backed up daily for 7 days needs up to 14 GB more. [Backup storage](#7-protect-your-backups) keeps copies off the server too.
 
+Need more room later? You don't need a bigger plan: attach a volume at your provider and add it on the server's **Disks** page in the console. [More about disks](guide.md#disks-and-storage).
+
 You don't need to install Docker yourself: the installer offers to do it, from Docker's official packages for Ubuntu 26.04.
 
 ## 1. Prepare the server
@@ -317,7 +319,9 @@ cd ~/openrds && sudo docker compose exec openrds openrds reset-two-factor YOUR_U
 
 **A database won't start, or keeps restarting.** Check its **Logs** tab and **Events**. "Out of memory" means it needs a higher memory limit: change it under **Settings → Instance size**. A port in use by another program needs another port.
 
-**Disk space is running low.** Backups stop before they fill the disk, so your databases keep running. Delete old snapshots, shorten retention, or grow the disk; connect backup storage to keep copies elsewhere.
+**Disk space is running low.** Backups stop before they fill the disk, so your databases keep running. Delete old snapshots or shorten retention. For more room, attach a volume at your provider, add it on the server's **Disks** page and move databases to it, or resize a volume you added: OpenRDS grows it while databases run. Connect backup storage to keep copies elsewhere.
+
+**A disk says "Not attached" or "Not mounted".** Its databases don't start until it's back. If the volume was detached, attach it again at your provider, under any device name. OpenRDS mounts it within 5 minutes, or at once with **Mount now** on the Disks page, and starts its databases.
 
 **The disk limit says "not enforceable here".** Disk limits need rootful Docker on Linux. Leave the field empty for a regular volume.
 
