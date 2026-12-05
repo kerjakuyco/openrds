@@ -364,7 +364,7 @@ kbd { position: absolute; right: 9px; color: var(--muted); font-size: 11px; bord
 /* ---------- tabs */
 .tabs { display: flex; gap: 2px; margin: 20px 0 18px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin }
 .tabs [role="tab"] { padding: 10px 14px; color: var(--muted); font-weight: 600; font-size: 15px; white-space: nowrap; border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 8px 8px 0 0; transition: color .15s var(--ease), border-color .15s var(--ease), background .15s var(--ease) }
-.tabs [role="tab"]:hover { color: var(--ink); background: color-mix(in srgb, var(--surface-3) 70%, transparent) }
+@media (hover: hover) { .tabs [role="tab"]:hover { color: var(--ink); background: color-mix(in srgb, var(--surface-3) 70%, transparent) } }
 .tabs [role="tab"][aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent) }
 a[role="tab"] { text-decoration: none }
 
@@ -431,7 +431,7 @@ dialog::backdrop { background: var(--scrim) }
 .card-choice { position: relative; display: block; cursor: pointer }
 .card-choice input { position: absolute; opacity: 0; pointer-events: none }
 .card-body { display: grid; gap: 3px; height: 100%; padding: 14px 16px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); transition: border-color .15s var(--ease), box-shadow .15s var(--ease), background .15s var(--ease) }
-.card-choice:hover .card-body { border-color: var(--accent) }
+@media (hover: hover) { .card-choice:hover .card-body { border-color: var(--accent) } }
 .card-choice:has(input:checked) .card-body { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft) }
 .card-choice:has(input:focus-visible) .card-body { outline: 3px solid var(--focus); outline-offset: 2px }
 .card-choice.disabled { cursor: not-allowed }
@@ -490,6 +490,11 @@ pre.logs { max-height: 440px; overflow: auto; white-space: pre; overflow-wrap: n
 .empty-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; color: var(--accent-ink); background: var(--accent-soft); margin-bottom: 4px }
 .empty p { font-size: 13px; color: var(--muted); max-width: 420px }
 .empty .row { margin-top: 8px }
+/* One line, for a panel that is mostly about something else. */
+.empty.compact { grid-template-columns: auto minmax(0, 1fr); justify-items: start; align-items: center; text-align: left; column-gap: 12px; row-gap: 1px; padding: 14px 20px 16px }
+.empty.compact .empty-icon { grid-row: 1 / span 2; width: 34px; height: 34px; border-radius: 10px; margin: 0 }
+.empty.compact h3 { font-size: 14px; align-self: end }
+.empty.compact p { align-self: start; max-width: none }
 
 /* ---------- dashboard */
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px }
@@ -1157,7 +1162,6 @@ tbody tr.fleet-row.selected td:first-child { box-shadow: inset 3px 0 0 var(--acc
 .fact-value { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .fact-value .status { font-size: 14px }
 .fact-value a { color: var(--ink) }
-.instance-page .tabs { margin-top: 18px }
 .overview { display: grid; gap: 16px }
 .health-wrap { display: grid; gap: 6px }
 .health { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px }
@@ -1183,34 +1187,44 @@ dl.rows .row.tight { gap: 8px }
   .overview-grid { grid-template-columns: minmax(0, 1fr) }
   .health { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
-/* Narrow screens: each database becomes a compact card. */
+/* Phones: each database is a compact card: its name, engine and tags beside
+   its status, then the endpoint and its load. Size and backups are one tap away. */
 @media (max-width: 760px) {
-  .fleet-toolbar { padding: 12px }
-  .toolbar-end { flex-basis: 100% }
-  .toolbar-end .search { max-width: none }
   .fleet-wrap table, .fleet-wrap tbody { display: block }
   .fleet-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  .fleet-wrap tr.fleet-row { display: grid !important; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name actions" "status endpoint" "load load" "size backups"; gap: 8px 12px; padding: 14px 14px !important; border-top: 1px solid var(--line) }
+  .fleet-wrap tr.fleet-row { display: grid !important; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name status actions" "endpoint load load"; align-items: center; gap: 8px 10px; padding: 12px 12px 12px 14px !important; border-top: 1px solid var(--line) }
   .fleet-wrap tr.fleet-row:first-child { border-top: 0 }
-  .fleet-wrap tr.fleet-row td { display: block !important; padding: 0 !important; border: 0 !important; text-align: left !important; background: transparent !important; box-shadow: none !important }
-  .fleet-wrap td.c-name { grid-area: name } .fleet-wrap td.c-actions { grid-area: actions; width: auto }
-  .fleet-wrap td.c-status { grid-area: status } .fleet-wrap td.c-endpoint { grid-area: endpoint; justify-self: end }
-  .fleet-wrap td.c-load { grid-area: load } .fleet-wrap td.c-size { grid-area: size }
-  .fleet-wrap td.c-backups { grid-area: backups; justify-self: end; text-align: right !important }
-  .fleet-wrap .load { grid-template-columns: auto minmax(0, 1fr) auto }
-  .fleet-wrap tr.fleet-row.child { padding-left: 26px !important }
-  .facts-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .fact { border-right: 0; border-top: 1px solid var(--line); padding: 10px 14px }
-  .fact:nth-child(-n+2) { border-top: 0 }
-  .fact:nth-child(odd) { border-right: 1px solid var(--line) }
-  .fact-value { white-space: normal }
-  .health { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px }
-  .tile-now { font-size: 21px }
+  .fleet-wrap tr.fleet-row td { display: block !important; padding: 0 !important; border: 0 !important; text-align: left !important; background: transparent !important; box-shadow: none !important; min-width: 0 }
+  .fleet-wrap td.c-name { grid-area: name }
+  .fleet-wrap td.c-status { grid-area: status; justify-self: end; text-align: right !important }
+  .fleet-wrap td.c-status .stack { align-items: flex-end }
+  .fleet-wrap td.c-actions { grid-area: actions; width: auto !important; margin: -6px -6px -6px 0 }
+  .fleet-wrap td.c-endpoint { grid-area: endpoint }
+  .fleet-wrap td.c-load { grid-area: load; justify-self: end }
+  .fleet-wrap tr.fleet-row td:is(.c-size, .c-backups, .c-pick) { display: none !important }
+  .fleet-wrap .db-cell { gap: 10px }
+  .fleet-wrap .db-sub { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 3px 6px }
+  .fleet-wrap .load { display: flex; align-items: baseline; gap: 4px }
+  .fleet-wrap .load .bar { display: none }
+  .fleet-wrap .load-val { min-width: 0 }
+  .fleet-wrap .load-val + .load-label { margin-left: 8px }
+  .fleet-wrap tr.fleet-row.child { padding-left: 28px !important }
+  .fleet-wrap tr.fleet-row.child .tree { display: none }
+  .fleet-wrap tr.fleet-row.picked { background: color-mix(in srgb, var(--accent-soft) 70%, transparent) }
+  /* Select mode: a tick box leads each card; the row menu and load step aside. */
+  .fleet-wrap table.selecting tr.fleet-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "pick name status" "pick endpoint endpoint" }
+  .fleet-wrap table.selecting tr.fleet-row td.c-pick { display: block !important; grid-area: pick; align-self: center }
+  .fleet-wrap table.selecting tr.fleet-row td:is(.c-actions, .c-load) { display: none !important }
+  .health { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px }
+  .tile { padding: 10px 12px 8px }
+  .tile-now { font-size: 20px }
+  .tile .spark { height: 28px; margin-top: 4px }
   .title-block { gap: 10px }
   .engine-badge.xl { width: 40px; height: 40px }
   dl.rows > div { grid-template-columns: minmax(0, 1fr); gap: 2px }
 }
-@media (max-width: 380px) { .health { grid-template-columns: minmax(0, 1fr) } }
+/* The narrowest phones keep two tiles a row; a limit goes under its label. */
+@media (max-width: 380px) { .tile-head { flex-wrap: wrap; row-gap: 0 } }
 
 /* page entrance: panels settle in one after another */
 /* backwards, not both: a held transform would make these the containing
@@ -1227,17 +1241,6 @@ dl.rows .row.tight { gap: 8px }
 .trend-head { display: grid; gap: 1px; align-content: center }
 .trend .spark { grid-row: 1 }
 .trend-head small { font-size: 12px }
-@media (max-width: 760px) {
-  .fleet-wrap td.c-actions { justify-self: end; text-align: right !important }
-  .facts-strip .fact:first-child { grid-column: 1 / -1; border-right: 0 }
-  .facts-strip .fact:nth-child(2) { border-top: 1px solid var(--line) }
-  .facts-strip .fact:nth-child(odd) { border-right: 0 }
-  .facts-strip .fact:nth-child(even) { border-right: 1px solid var(--line) }
-}
-@media (max-width: 760px) {
-  .fleet-wrap td.c-actions { width: auto !important; margin: -6px -6px 0 0 }
-  .fleet-wrap tr.fleet-row.child .tree { display: none }
-}
 
 /* ---------- servers */
 .nav-count.warn { color: var(--warn) }
@@ -1474,12 +1477,141 @@ tbody tr.fleet-row.picked td:first-child { box-shadow: inset 3px 0 0 var(--accen
   .bulk-actions .btn, .bulk-actions .menu-wrap, .bulk-actions .menu-wrap .btn { width: 100%; justify-content: center }
   .bulk-count { flex: 1 }
   .fleet-page:has(.bulk-bar) { padding-bottom: 150px }
-  .fleet-wrap table.pickable tr.fleet-row { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "pick name name actions" "status status endpoint endpoint" "load load load load" "size size backups backups" }
-  .fleet-wrap td.c-pick { grid-area: pick; width: auto !important; align-self: center }
-  .fleet-wrap label.pick { margin: -6px 0 -6px -6px; width: 40px; height: 40px }
+  .fleet-wrap label.pick { margin: -6px 0 -6px -8px; width: 40px; height: 40px }
   .bulk-state { max-width: 150px }
 }
 .bulk-meter { display: grid; gap: 8px }
 .bulk-meter .progress { flex: none }
 .bulk-meter .progress-fill { transition: width .3s var(--ease) }
 .bulk-meter .progress-fill.failing { background: var(--meter-warn) }
+
+/* ---------- database management: the list's toolbar on phones, sticky tabs,
+   and a compact header on phones */
+.db-sub { display: flex; flex-direction: column; gap: 1px; min-width: 0 }
+.load-val.warn { color: var(--warn) }
+.load-val.critical { color: var(--critical) }
+.filter-menu, .select-toggle, .btn-short, .bulk-hint { display: none }
+.tabs { position: relative }
+.tabs-wrap { position: relative }
+.tabs-wrap::before, .tabs-wrap::after { content: ""; position: absolute; z-index: 1; top: 0; bottom: 1px; width: 36px; pointer-events: none; opacity: 0; transition: opacity .15s var(--ease) }
+.tabs-wrap::before { left: 0; background: linear-gradient(90deg, var(--canvas) 20%, transparent) }
+.tabs-wrap::after { right: 0; background: linear-gradient(270deg, var(--canvas) 20%, transparent) }
+.tabs-wrap.fade-start::before, .tabs-wrap.fade-end::after { opacity: 1 }
+.db-sticky { position: sticky; top: 56px; z-index: 12; margin: 18px calc(-1 * clamp(16px, 3vw, 36px)); padding: 0 clamp(16px, 3vw, 36px); transition: background .15s var(--ease), box-shadow .15s var(--ease) }
+/* Solid, not frosted: the bar above the tabs can't blur what's behind it
+   (a backdrop filter inside another one sees only its parent). */
+.db-sticky.stuck { background: var(--surface); box-shadow: 0 1px 0 var(--line), 0 10px 18px -16px rgba(20, 22, 29, .4) }
+.db-sticky.stuck .tabs { border-bottom-color: transparent }
+.db-sticky.stuck .tabs-wrap::before { background: linear-gradient(90deg, var(--surface) 20%, transparent) }
+.db-sticky.stuck .tabs-wrap::after { background: linear-gradient(270deg, var(--surface) 20%, transparent) }
+.instance-page .tabs { margin: 0 }
+.db-mini, .chart-jump { display: none }
+.instance-page .chart { scroll-margin-top: 116px }
+@media (max-width: 900px) { .db-sticky { top: 52px } }
+@media (max-width: 760px) {
+  /* The list: title and New on one line; search, Filters and Select, then
+     the status chips across. */
+  .fleet-page .page-head { flex-wrap: nowrap; align-items: flex-start; gap: 12px }
+  .fleet-page .page-head .page-actions, .fleet-page .page-head .page-actions .btn { width: auto }
+  .fleet-page .page-head .btn-long { display: none }
+  .fleet-page .page-head .btn-short { display: inline }
+  .fleet-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "search filters select" "chips chips chips"; align-items: center; gap: 10px 8px; padding: 12px }
+  .fleet-toolbar:not(:has(.select-toggle)) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "search filters" "chips chips" }
+  .fleet-toolbar .toolbar-end { display: contents }
+  .fleet-toolbar .search { grid-area: search; max-width: none }
+  .fleet-toolbar .search kbd { display: none }
+  .fleet-toolbar .filter-menu { grid-area: filters; display: block }
+  .fleet-toolbar .filter-menu .btn { min-width: 42px; padding-inline: 11px }
+  .fleet-toolbar .engine-filter, .fleet-toolbar .server-filter { display: none }
+  .fleet-toolbar .status-filter { grid-area: chips; justify-self: start; max-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none }
+  .fleet-toolbar .status-filter::-webkit-scrollbar { display: none }
+  .fleet-toolbar .status-filter button { flex: none; padding: 6px 10px }
+  .fleet-toolbar .select-toggle { grid-area: select; display: inline-flex }
+  .fleet-toolbar .select-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft) }
+  .filter-menu .btn.filtered { border-color: var(--accent); color: var(--accent-ink) }
+  .bulk-hint { display: block; margin: 0; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--accent-soft); font-size: 13px; color: var(--accent-ink) }
+
+  /* A database: name and status, one line of facts and the endpoint, then
+     its three buttons. Once that scrolls away, a bar with the name sits on
+     the tabs. */
+  .db-sticky { top: 96px }
+  .db-mini { display: flex; align-items: center; gap: 8px; position: absolute; left: 0; right: 0; bottom: 100%; height: 44px; padding: 0 clamp(16px, 3vw, 36px); background: var(--surface); visibility: hidden; opacity: 0; transition: opacity .15s var(--ease), visibility .15s }
+  .db-sticky.stuck .db-mini { visibility: visible; opacity: 1 }
+  .db-mini-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px }
+  .db-mini .status { font-size: 13px; white-space: nowrap }
+  .db-mini .btn { margin-left: auto; flex: none }
+  .tabs { scrollbar-width: none }
+  .tabs::-webkit-scrollbar { display: none }
+  .tabs [role="tab"] { padding: 10px 12px; font-size: 14.5px }
+  .instance-page .page-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-bottom: 0 }
+  .instance-page .title-block { align-items: flex-start }
+  .instance-page .title-block .stack { flex: 1 }
+  .instance-page h1 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; font-size: 24px }
+  .instance-page h1 .status { font-size: 14px; letter-spacing: 0 }
+  .db-meta { display: grid; gap: 8px; margin-top: 4px; font-size: 13.5px; color: var(--muted) }
+  .db-meta a { color: var(--ink-2); font-weight: 600 }
+  .db-meta-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px }
+  .db-meta-line .with-icon { color: var(--ink-2) }
+  .instance-page .page-actions { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; width: 100% }
+  .instance-page .page-actions:not(:has(.menu-wrap)) { grid-template-columns: 1fr auto }
+  .instance-page .page-actions > .btn { justify-content: center }
+  .instance-page .page-actions .menu-wrap .btn { width: 44px; justify-content: center }
+  .chart-jump { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: -2px calc(-1 * clamp(16px, 3vw, 36px)) 14px; padding: 2px clamp(16px, 3vw, 36px) }
+  .chart-jump::-webkit-scrollbar { display: none }
+  .chart-jump button { flex: none; padding: 6px 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); font-size: 13px; font-weight: 600; color: var(--ink-2); white-space: nowrap }
+  .chart-jump button:active { background: var(--accent-soft); border-color: var(--accent) }
+  .instance-page .chart { scroll-margin-top: 156px }
+  /* A chart's reading and Table button go under its title when they don't fit beside it. */
+  .chart-head { flex-wrap: wrap; row-gap: 6px }
+  .chart-head > div:first-child { flex: 1 1 160px; min-width: 0 }
+  /* Engines as rows: the logo beside the name. */
+  .card-body:has(> .engine-badge.large) { grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 12px 14px }
+  .card-body:has(> .engine-badge.large) > .engine-badge { grid-row: 1 / span 2; margin: 0 }
+  .card-body:has(> .engine-badge.large) > strong { align-self: end }
+  .card-body:has(> .engine-badge.large) > small { align-self: start }
+}
+
+
+/* ---------- the database settings tab: rows in groups */
+.set-group + .set-group { margin-top: 20px }
+.set-group-title { padding-bottom: 8px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--muted) }
+.set-group .set-list { margin-top: 0 }
+
+/* ---------- the create wizard: a rail of steps, one step at a time */
+.create-steps { gap: 6px }
+.create-steps li { padding: 0 }
+.create-steps button { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px 6px 6px; border-radius: 99px; color: inherit; font-weight: 600 }
+.create-steps li:not(.current) button:hover { color: var(--ink) }
+.wizard-step { display: grid; gap: 16px; outline: none }
+.wizard-step > .panel + .panel { margin-top: 0 }
+.wizard-nav { display: flex; align-items: center; gap: 10px }
+.wizard-nav .wizard-next { margin-left: auto; min-width: 140px; justify-content: center }
+.wizard-progress { display: none }
+.review-groups { display: grid; gap: 18px }
+.review-group { display: grid; gap: 6px }
+.review-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line) }
+.review-head h3 { font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--muted) }
+.review-group .kv.stacked > div:first-child { border-top: 0 }
+/* On the last step the review replaces the summary. */
+.wizard-form.on-review .form-summary .panel-head, .wizard-form.on-review .form-summary .summary-body { display: none }
+.wizard-form.on-review .form-summary .capacity { border-top: 0 }
+@media (min-width: 1181px) { .wizard-cancel { display: none !important } }
+@media (max-width: 1180px) {
+  .wizard-form:not(.on-review) .form-summary { display: none }
+  .wizard-form .summary-actions { display: none }
+}
+@media (max-width: 760px) {
+  .create-steps { flex-wrap: nowrap }
+  .create-steps li:not(.current) .step-label { display: none }
+  .create-steps li:not(.current) button { padding: 6px }
+  .wizard-form { padding-bottom: 72px }
+  .wizard-nav { position: fixed; z-index: 25; left: 0; right: 0; bottom: 0; gap: 8px; padding: 10px 16px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: saturate(1.4) blur(12px); -webkit-backdrop-filter: saturate(1.4) blur(12px) }
+  .wizard-progress { display: grid; flex: 1; min-width: 0; text-align: center; line-height: 1.3 }
+  .wizard-progress small { font-size: 11.5px; color: var(--muted) }
+  .wizard-progress span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; color: var(--ink-2) }
+  .wizard-nav .wizard-next { margin-left: 0; min-width: 0 }
+  /* Restore and modify: their buttons stay at the bottom of the screen. */
+  .form-layout:not(.wizard-form) { padding-bottom: 72px }
+  .form-layout:not(.wizard-form) .summary-actions { position: fixed; z-index: 25; left: 0; right: 0; bottom: 0; grid-template-columns: 1fr 1fr; padding: 10px 16px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: saturate(1.4) blur(12px); -webkit-backdrop-filter: saturate(1.4) blur(12px) }
+  .form-layout:not(.wizard-form) .summary-actions .btn.primary { order: 2 }
+}

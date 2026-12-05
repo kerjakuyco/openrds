@@ -1,5 +1,5 @@
 // One database: summary, actions and tabs, like a managed-database console.
-import { h, icon, btn, api, toast, modal, menu, status, isLive, isRunning, keyValues, panel, infoPanel, scheduleLabel, empty, dataTable, bytes, rate, mib, percent, when, ago, plural, copyText, alertBox, sizeLabel, meter, nextId, clock, chip, query, serverPager } from "./lib.mjs";
+import { h, icon, btn, api, toast, modal, menu, status, isLive, isRunning, keyValues, panel, infoPanel, scheduleLabel, empty, emptyLine, dataTable, bytes, rate, mib, percent, when, ago, plural, copyText, alertBox, sizeLabel, meter, nextId, clock, chip, query, serverPager } from "./lib.mjs";
 import { endpointChip, engineBadge } from "./databases.mjs";
 import { state, subscribe, instance, engine, loadEngines, sync, go, track, can } from "./store.mjs";
 import { connectGuide } from "./connect.mjs";
@@ -22,6 +22,9 @@ const TABS = [["overview", "Overview"], ["connectivity", "Connect"], ["users", "
   ["backups", "Backups"], ["configuration", "Settings"], ["logs", "Logs"]];
 const ALIASES = { tags: "configuration" }; // older links
 let chartRange = "1h";
+// Phones get a shorter header, and a bar with the name once it scrolls away.
+const phone = matchMedia("(max-width: 760px)");
+const motion = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 
 const pendingChanges = (d) => {
   if (!d.applied) return [];
@@ -98,8 +101,17 @@ function monitoringTab(d) {
   const buttons = ranges.map(r => h("button", { type: "button", "aria-pressed": String(r === chartRange), onclick: () => { chartRange = r; buttons.forEach(b => b.setAttribute("aria-pressed", String(b.textContent === r))); load(); } }, r));
   const note = h("p", { class: "muted small" });
   const notice = h("div");
+  // On phones the charts stack up: a row of their names jumps to one, and
+  // focus goes along so the next Tab starts there.
+  const jumpTo = (c) => {
+    c.el.tabIndex = -1;
+    c.el.focus({ preventScroll: true });
+    c.el.scrollIntoView({ block: "start", behavior: motion() });
+  };
+  const jump = h("nav", { class: "chart-jump", "aria-label": "Jump to a chart" }, charts.map(c =>
+    h("button", { type: "button", onclick: () => jumpTo(c) }, c.el.querySelector(".chart-head h3")?.textContent || "")));
   const el = h("div", null, h("div", { class: "filter-row" }, h("div", { class: "segmented", role: "group", "aria-label": "Time range" }, buttons), note),
-    notice, h("div", { class: "chart-grid" }, charts.map(c => c.el)));
+    jump, notice, h("div", { class: "chart-grid" }, charts.map(c => c.el)));
   let busy = false;
   // background: the timer's refresh, which doesn't keep an idle session going.
   async function load(background = false) {
@@ -201,7 +213,7 @@ function configurationTab(d) {
       { key: "v", label: "Value", value: r => r.v === null ? h("span", { class: "muted" }, "Default") : h("code", null, r.v === "" ? "(empty)" : r.v) },
       { key: "d", label: "Default", value: r => h("code", { class: "muted" }, d.tuned?.[r.k] || describe(r.k)?.default || "(empty)") },
       { key: "s", label: "Status", value: r => r.pending ? h("span", { class: "status info" }, icon("pending"), "Pending restart") : h("span", { class: "status good" }, icon("ok"), "Applied") },
-    ] }) : empty("sliders", "Engine defaults", "No custom settings.")),
+    ] }) : emptyLine("sliders", "Engine defaults", "No custom settings.")),
     tagsTab(d).el);
   return { el };
 }
@@ -286,7 +298,7 @@ function tagsTab(d) {
   }, "small");
   const el = panel("Tags", { counter: tags.length, description: "Labels you can search by.", actions: can("operator") ? [manage] : [] },
     tags.length ? dataTable({ caption: "Tags", rows: tags, columns: [{ key: "k", label: "Key", value: ([k]) => h("code", null, k) }, { key: "v", label: "Value", value: ([, v]) => v || h("span", { class: "muted" }, "(empty)") }] })
-      : empty("tag", "No tags", "For example env = production."));
+      : emptyLine("tag", "No tags", "For example env = production."));
   return { el };
 }
 
@@ -478,6 +490,27 @@ function banners(d) {
   return out;
 }
 
+// The header's main button: Start a stopped database, otherwise Connect.
+// In the bar that follows the page down, it names the database too.
+function leadAction(d, { small = false, named = false } = {}) {
+  if (can("operator") && !isLive(d) && !d.busy && d.status !== "not provisioned") {
+    const b = btn([icon("play"), "Start"], () => start(d), small ? "primary small" : "primary");
+    if (named) b.setAttribute("aria-label", `Start ${d.name}`);
+    return b;
+  }
+  return h("a", { class: `btn${isRunning(d) ? " primary" : ""}${small ? " small" : ""}`, href: `#/databases/${d.name}/connectivity`, "aria-label": named ? `Connect to ${d.name}` : null },
+    icon("link"), "Connect");
+}
+
+// Phones: one line of facts and the endpoint, in place of the facts strip.
+function phoneFacts(d) {
+  return h("div", { class: "db-meta" },
+    h("p", null, [d.engineLabel, sizeLabel(d), multiServer() ? serverLabel(d) : null].filter(Boolean).join(" · "),
+      d.replicaOf ? [" · replica of ", h("a", { href: `#/databases/${d.replicaOf}` }, d.replicaOf)] : null),
+    h("div", { class: "db-meta-line" }, endpointChip(d),
+      h("span", { class: "with-icon" }, icon(d.publicAccess ? "globe" : "lock"), d.publicAccess ? `Public :${d.publicPort}` : "Private", d.requireTLS ? " · TLS" : "")));
+}
+
 export async function instanceView(name, tab = "overview") {
   await loadEngines();
   if (!state.instances) await sync();
@@ -494,11 +527,37 @@ export async function instanceView(name, tab = "overview") {
     go(`#/databases/${name}/${TABS[next][0]}`);
   });
   const panelEl = h("div", { id: "tab-panel", role: "tabpanel", class: "tab-panel", tabindex: "-1" });
-  const body = h("div", null, alerts, tablist, panelEl);
+  // The tabs stick under the top bar. On phones a bar with the name, status
+  // and Connect sits above them once the header has scrolled away.
+  const tabsWrap = h("div", { class: "tabs-wrap" }, tablist);
+  const mini = h("div", { class: "db-mini" });
+  const sticky = h("div", { class: "db-sticky" }, mini, tabsWrap);
+  const sentinel = h("div", { class: "db-sentinel", "aria-hidden": "true" });
+  const body = h("div", null, alerts, sentinel, sticky, panelEl);
   const el = h("div", { class: "instance-page" }, head, body);
   let current = null, currentKey = "", currentSig = "", headSig = "", bannerSig = "", gone = false;
 
-  function setTab(key) {
+  // Tabs that don't fit scroll sideways; a fade shows which edge has more.
+  const fades = () => {
+    const end = tablist.scrollWidth - tablist.clientWidth;
+    tabsWrap.classList.toggle("fade-start", tablist.scrollLeft > 2);
+    tabsWrap.classList.toggle("fade-end", tablist.scrollLeft < end - 2);
+  };
+  const centerTab = (b, behavior = "auto") => {
+    if (b && tablist.scrollWidth > tablist.clientWidth) tablist.scrollTo({ left: b.offsetLeft - (tablist.clientWidth - b.offsetWidth) / 2, behavior });
+  };
+  tablist.addEventListener("scroll", fades, { passive: true });
+  let stuck = false, stickAt = 0;
+  const onScroll = () => {
+    const now = sticky.isConnected && sentinel.getBoundingClientRect().top < stickAt;
+    if (now !== stuck) { stuck = now; sticky.classList.toggle("stuck", now); }
+  };
+  const measure = () => { stickAt = parseFloat(getComputedStyle(sticky).top) || 0; onScroll(); fades(); };
+  const sizes = new ResizeObserver(measure);
+  sizes.observe(tablist);
+  addEventListener("scroll", onScroll, { passive: true });
+
+  function setTab(key, behavior = "auto") {
     key = ALIASES[key] || key;
     if (!BUILD[key]) key = "overview";
     const d = instance(name);
@@ -506,6 +565,7 @@ export async function instanceView(name, tab = "overview") {
       const on = TABS[i][0] === key;
       b.setAttribute("aria-selected", String(on));
       b.tabIndex = on ? 0 : -1;
+      if (on) requestAnimationFrame(() => centerTab(b, behavior));
     });
     panelEl.setAttribute("aria-labelledby", `tab-${key}`);
     if (!d) return;
@@ -514,6 +574,11 @@ export async function instanceView(name, tab = "overview") {
     currentSig = SIGNATURE[key](d);
     current = BUILD[key](d);
     panelEl.replaceChildren(current.el);
+    // Further down the page, the tabs stay put and the new tab shows from its top.
+    if (stuck) {
+      const top = panelEl.getBoundingClientRect().top + scrollY - stickAt - sticky.offsetHeight - 12;
+      if (scrollY > top) scrollTo({ top });
+    }
   }
 
   function update(changed = new Set()) {
@@ -527,26 +592,25 @@ export async function instanceView(name, tab = "overview") {
       }
       return;
     }
-    if (gone) { gone = false; headSig = bannerSig = ""; body.replaceChildren(alerts, tablist, panelEl); current = null; }
+    if (gone) { gone = false; headSig = bannerSig = ""; body.replaceChildren(alerts, sentinel, sticky, panelEl); current = null; }
+    const small = phone.matches;
     const sig = JSON.stringify([d.status, d.busy, d.pendingRestore, d.deletionProtection, d.applied, d.engineLabel, d.replicaOf, d.replicas, d.port, d.cpus, d.memoryMiB, d.diskGiB,
-      d.publicAccess, d.publicPort, d.requireTLS, d.backupRetentionDays, d.tlsReady, state.me?.role, d.serverName, d.move?.step, (state.servers || []).length]);
+      d.publicAccess, d.publicPort, d.requireTLS, d.backupRetentionDays, d.tlsReady, state.me?.role, d.serverName, d.move?.step, (state.servers || []).length, small]);
     if (sig !== headSig) {
       headSig = sig;
       const locked = d.busy || d.pendingRestore;
-      const stopped = !isLive(d) && !d.busy;
-      const lead = can("operator") && stopped && d.status !== "not provisioned"
-        ? btn([icon("play"), "Start"], () => start(d), "primary")
-        : h("a", { class: `btn${isRunning(d) ? " primary" : ""}`, href: `#/databases/${d.name}/connectivity` }, icon("link"), "Connect");
-      head.replaceChildren(
+      head.replaceChildren(...[
         h("div", { class: "title-block" }, engineBadge(d, "xl"),
           h("div", { class: "stack" },
-            h("p", { class: "kicker" }, d.engineLabel, d.replicaOf ? [" · Read replica of ", h("a", { href: `#/databases/${d.replicaOf}` }, d.replicaOf)] : null),
-            h("h1", null, d.name, " ", status(d)))),
-        can("operator") ? h("div", { class: "page-actions" }, lead,
+            small ? null : h("p", { class: "kicker" }, d.engineLabel, d.replicaOf ? [" · Read replica of ", h("a", { href: `#/databases/${d.replicaOf}` }, d.replicaOf)] : null),
+            h("h1", null, h("span", { class: "db-name" }, d.name), " ", status(d)),
+            small ? phoneFacts(d) : null)),
+        can("operator") ? h("div", { class: "page-actions" }, leadAction(d),
           h("a", { class: `btn${locked ? " disabled" : ""}`, href: locked ? null : `#/databases/${d.name}/modify`, "aria-disabled": locked ? "true" : null }, icon("edit"), "Modify"),
-          menu("Actions", databaseActions(d)))
-          : h("div", { class: "page-actions" }, lead, h("span", { class: "chip neutral", title: "Viewers can look but not change." }, icon("eye"), "Read only")),
-        factsStrip(d));
+          small ? menu("", databaseActions(d), { cls: "icon-only", labelIcon: "more", chevron: false, ariaLabel: "Actions" }) : menu("Actions", databaseActions(d)))
+          : h("div", { class: "page-actions" }, leadAction(d), h("span", { class: "chip neutral", title: "Viewers can look but not change." }, icon("eye"), "Read only")),
+        small ? null : factsStrip(d)].filter(Boolean)); // replaceChildren would print a null
+      mini.replaceChildren(...(small ? [engineBadge(d, "small"), h("strong", { class: "db-mini-name" }, d.name), status(d), leadAction(d, { small: true, named: true })] : []));
     }
     const bsig = JSON.stringify([d.busy, d.pendingRestore, d.status, d.applied, d.cpus, d.memoryMiB, d.parameters, d.replication?.state, d.replication?.detail, d.move, d.serverName,
       (d.alarms || []).map(a => [a.rule, a.title, a.since, alarmValue(a)]), d.patch, d.autoPatch, d.lastDrill, state.me?.role]);
@@ -556,15 +620,22 @@ export async function instanceView(name, tab = "overview") {
     else current.update?.(d, changed);
   }
 
+  const onPhone = () => { headSig = ""; update(); measure(); };
+  phone.addEventListener("change", onPhone);
   update();
   const stop = subscribe(update);
   return {
     el, title: name, nav: "databases", crumbs: [["Databases", "#/databases"], [name]],
     route(nextName, nextTab) {
       if (nextName !== name) return false;
-      setTab(nextTab || "overview");
+      setTab(nextTab || "overview", motion());
       return true;
     },
-    destroy() { stop(); current?.destroy?.(); },
+    destroy() {
+      stop(); current?.destroy?.();
+      removeEventListener("scroll", onScroll);
+      sizes.disconnect();
+      phone.removeEventListener("change", onPhone);
+    },
   };
 }

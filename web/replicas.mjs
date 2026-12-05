@@ -1,5 +1,5 @@
 // Read replicas: create one, see whether it keeps up, promote it.
-import { h, icon, btn, api, modal, panel, alertBox, dataTable, empty, keyValues, mib, sizeLabel, ago, isRunning } from "./lib.mjs";
+import { h, icon, btn, api, modal, panel, alertBox, dataTable, emptyLine, keyValues, mib, sizeLabel, ago, isRunning } from "./lib.mjs";
 import { state, instance, track, can } from "./store.mjs";
 import { SIZES, field, select } from "./forms.mjs";
 import { servers, multiServer, serverOf } from "./servers.mjs";
@@ -132,7 +132,7 @@ export function replicationPanel(d) {
     { key: "state", label: "Replication", value: r => replicationChip(r.replication) },
     { key: "lag", label: "Lag", value: r => lagLabel(r.replication?.lagSeconds) },
     { key: "port", label: "Port", cls: "num", value: r => r.port ? h("code", null, String(r.port)) : "—" },
-  ] }) : empty("copy", "No read replicas", "Up to 5, each on its own port."));
+  ] }) : emptyLine("copy", "No read replicas", "Up to 5, each on its own port."));
 }
 
 function replicaPanel(d) {

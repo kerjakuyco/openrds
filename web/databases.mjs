@@ -46,17 +46,17 @@ export function endpointChip(d, { network = false } = {}) {
   network ? h("span", null, text) : [h("span", { class: "host" }, "127.0.0.1:"), h("strong", null, String(d.port))], icon("copy"));
 }
 
+const toneOf = (share) => share >= 90 ? "critical" : share >= 75 ? "warn" : "";
 function bar(share) {
-  const tone = share >= 90 ? "critical" : share >= 75 ? "warn" : "";
-  return h("span", { class: `bar ${tone}`.trim(), "aria-hidden": "true" }, h("span", { style: { width: `${Math.min(100, Math.max(share ?? 0, 0)).toFixed(1)}%` } }));
+  return h("span", { class: `bar ${toneOf(share)}`.trim(), "aria-hidden": "true" }, h("span", { style: { width: `${Math.min(100, Math.max(share ?? 0, 0)).toFixed(1)}%` } }));
 }
 
 function loadCell(d) {
   if (!d.live) return h("span", { class: "muted" }, isLive(d) ? "Measuring…" : "—");
   const cpu = cpuShare(d), mem = memShare(d);
   return h("div", { class: "load", title: `CPU ${percent(cpu)} of ${d.cpus ? "its limit" : "the host"} · memory ${bytes(d.live.memory)}${d.memoryMiB ? ` of ${sizeMem(d)}` : ""}` },
-    h("span", { class: "load-label" }, "CPU"), bar(cpu), h("span", { class: "load-val" }, percent(cpu)),
-    h("span", { class: "load-label" }, "MEM"), bar(mem ?? 0), h("span", { class: "load-val" }, mem === null ? bytes(d.live.memory) : percent(mem)));
+    h("span", { class: "load-label" }, "CPU"), bar(cpu), h("span", { class: `load-val ${toneOf(cpu)}`.trim() }, percent(cpu)),
+    h("span", { class: "load-label" }, "MEM"), bar(mem ?? 0), h("span", { class: `load-val ${toneOf(mem)}`.trim() }, mem === null ? bytes(d.live.memory) : percent(mem)));
 }
 const sizeMem = (d) => d.memoryMiB >= 1024 && d.memoryMiB % 1024 === 0 ? `${d.memoryMiB / 1024} GiB` : `${d.memoryMiB} MiB`;
 
@@ -183,10 +183,10 @@ function pageBounds(rows) {
 
 export function databasesView() {
   const search = h("input", { type: "search", id: "search", value: ui.q, placeholder: "Filter by name, port, engine or tag", "aria-label": "Filter databases by name, port, engine or tag", autocomplete: "off" });
-  const engineSel = h("select", { "aria-label": "Filter by engine" }, h("option", { value: "" }, "All engines"), (state.engines || []).map(e => h("option", { value: e.key, selected: e.key === ui.engine }, e.title)));
+  const engineSel = h("select", { class: "engine-filter", "aria-label": "Filter by engine" }, h("option", { value: "" }, "All engines"), (state.engines || []).map(e => h("option", { value: e.key, selected: e.key === ui.engine }, e.title)));
   search.addEventListener("input", () => { ui.q = search.value.trim().toLowerCase(); render(); });
   engineSel.addEventListener("change", () => { ui.engine = engineSel.value; render(); });
-  const serverSel = h("select", { "aria-label": "Filter by server" });
+  const serverSel = h("select", { class: "server-filter", "aria-label": "Filter by server" });
   serverSel.addEventListener("change", () => { ui.server = serverSel.value; render(); });
   const fillServers = () => {
     serverSel.hidden = !multiServer();
@@ -194,6 +194,12 @@ export function databasesView() {
     serverSel.replaceChildren(h("option", { value: "" }, "All servers"), ...servers().map(s => h("option", { value: s.id, selected: s.id === ui.server }, s.name)));
   };
   const chips = h("div", { class: "segmented status-filter", role: "group", "aria-label": "Filter by status" });
+  // Phones: engine and server filters share one menu, and checkboxes show
+  // only after tapping Select.
+  const narrow = matchMedia("(max-width: 760px)");
+  const filterSlot = h("div", { class: "filter-menu" });
+  let filterSig = "", selecting = false;
+  const selectBtn = h("button", { type: "button", class: "btn select-toggle", "aria-pressed": "false", onclick: () => setSelecting(!selecting) }, "Select");
   const summary = h("p", { class: "muted fleet-summary" });
   const list = h("div", { class: "fleet-list" });
   const side = h("div", { class: "fleet-side" });
@@ -203,12 +209,14 @@ export function databasesView() {
   const picked = new Set();
   let lastPick = "", pageNames = [], shownNames = new Set(), bulkSig = "";
   const layout = h("div", { class: "fleet-layout" }, h("section", { class: "panel fleet-panel" },
-    h("div", { class: "toolbar fleet-toolbar" }, chips, h("div", { class: "toolbar-end" }, h("label", { class: "search" }, icon("search"), search, h("kbd", null, "/")), engineSel, serverSel)),
+    h("div", { class: "toolbar fleet-toolbar" }, chips, h("div", { class: "toolbar-end" }, h("label", { class: "search" }, icon("search"), search, h("kbd", null, "/")), engineSel, serverSel,
+      filterSlot, can("operator") ? selectBtn : null)),
     bulk, list), side);
   const el = h("div", { class: "fleet-page" },
     h("div", { class: "page-head" }, h("div", null, h("h1", null, "Databases"), summary,
       scoped(state.me?.scope) ? h("p", { class: "hint note-line scope-note" }, icon("lock"), h("span", null, `You see the databases you reach: those ${scopeText(state.me.scope)}.`)) : null),
-      can("operator") ? h("div", { class: "page-actions" }, h("a", { class: "btn primary", id: "new-db", href: "#/databases/new" }, icon("plus"), "Create database")) : null),
+      can("operator") ? h("div", { class: "page-actions" }, h("a", { class: "btn primary", id: "new-db", href: "#/databases/new" }, icon("plus"),
+        h("span", { class: "btn-long" }, "Create database"), h("span", { class: "btn-short" }, "New"))) : null),
     layout);
 
   const wide = matchMedia("(min-width: 1180px)");
@@ -222,6 +230,36 @@ export function databasesView() {
     ui.selected = "";
     render();
     list.querySelector(`tr[data-name="${name}"]`)?.focus();
+  }
+
+  function setSelecting(on) {
+    selecting = on;
+    if (!on) picked.clear();
+    selectBtn.textContent = on ? "Done" : "Select";
+    selectBtn.setAttribute("aria-pressed", String(on));
+    list.querySelector("table.fleet")?.classList.toggle("selecting", on);
+    refreshPicks();
+  }
+  function setFilter(key, value) {
+    ui[key] = value;
+    engineSel.value = ui.engine;
+    serverSel.value = ui.server;
+    render();
+  }
+  function renderFilterMenu() {
+    const sig = JSON.stringify([ui.engine, ui.server, (state.engines || []).map(e => e.key), multiServer() && servers().map(s => [s.id, s.name])]);
+    if (sig === filterSig) return;
+    filterSig = sig;
+    const items = [{ heading: "Engine" }, { label: "All engines", checked: !ui.engine, run: () => setFilter("engine", "") },
+      ...(state.engines || []).map(e => ({ label: e.title, checked: ui.engine === e.key, run: () => setFilter("engine", e.key) }))];
+    if (multiServer()) {
+      items.push("-", { heading: "Server" }, { label: "All servers", checked: !ui.server, run: () => setFilter("server", "") },
+        ...servers().map(sv => ({ label: sv.name, checked: ui.server === sv.id, run: () => setFilter("server", sv.id) })));
+    }
+    const active = (ui.engine ? 1 : 0) + (ui.server ? 1 : 0);
+    // An icon beside the search; with filters on, their count.
+    filterSlot.replaceChildren(menu(active ? String(active) : "", items, { labelIcon: "sliders", ariaLabel: active ? `Filters, ${active} on` : "Filters",
+      cls: active ? "filtered" : "icon-only", chevron: false }));
   }
 
   // Shift-click ticks every row between the last one and this one.
@@ -250,15 +288,18 @@ export function databasesView() {
     }
     const chosen = [...picked].map(instance).filter(Boolean);
     const hidden = chosen.filter(d => !shownNames.has(d.name)).length;
-    const sig = JSON.stringify([hidden, chosen.map(d => [d.name, d.status, d.busy, d.pendingRestore, d.tags])]);
+    const sig = JSON.stringify([hidden, selecting, chosen.map(d => [d.name, d.status, d.busy, d.pendingRestore, d.tags])]);
     if (sig === bulkSig) return;
     bulkSig = sig;
     bulk.replaceChildren(chosen.length ? bulkBar(chosen, {
       hidden,
       clear: () => { picked.clear(); refreshPicks(); },
-      begin: () => { picked.clear(); refreshPicks(); },
-      end: (failed) => { failed.forEach(n => picked.add(n)); refreshPicks(); },
-    }) : "");
+      begin: () => { picked.clear(); if (selecting) setSelecting(false); else refreshPicks(); },
+      end: (failed) => {
+        failed.forEach(n => picked.add(n));
+        if (failed.length && narrow.matches && !selecting) setSelecting(true); else refreshPicks();
+      },
+    }) : selecting ? h("p", { class: "bulk-hint" }, "Tap databases to select them.") : "");
   }
   function pickCell(d) {
     const box = h("input", { type: "checkbox", checked: picked.has(d.name), "aria-label": `Select ${d.name}` });
@@ -292,8 +333,8 @@ export function databasesView() {
       can("operator") ? pickCell(d) : null,
       h("td", { class: "c-name" }, h("div", { class: "db-cell" }, child ? h("span", { class: "tree", "aria-hidden": "true" }) : null, engineBadge(d),
         h("span", { class: "stack" }, h("a", { href: `#/databases/${d.name}`, class: "db-link", "aria-label": `Open ${d.name}` }, d.name),
-          h("small", null, d.engineLabel, d.replicaOf ? [" · replica of ", h("span", { class: "of" }, d.replicaOf)] : null),
-          tags.length ? h("span", { class: "tag-chips" }, tags.slice(0, 2).map(([k, v]) => h("span", { class: "tag-chip" }, v ? `${k}: ${v}` : k)), tags.length > 2 ? h("span", { class: "tag-chip more" }, `+${tags.length - 2}`) : null) : null))),
+          h("span", { class: "db-sub" }, h("small", null, d.engineLabel, d.replicaOf ? [" · replica of ", h("span", { class: "of" }, d.replicaOf)] : null),
+            tags.length ? h("span", { class: "tag-chips" }, tags.slice(0, 2).map(([k, v]) => h("span", { class: "tag-chip" }, v ? `${k}: ${v}` : k)), tags.length > 2 ? h("span", { class: "tag-chip more" }, `+${tags.length - 2}`) : null) : null)))),
       h("td", { class: "c-status" }, h("span", { class: "stack" }, status(d),
         d.replicaOf && isRunning(d) ? h("small", { class: "repl-line" }, d.replication?.state === "replicating" ? `Lag ${lagLabel(d.replication.lagSeconds)}` : replicationChip(d.replication)) : null,
         (d.replicas || []).length ? h("small", null, plural(d.replicas.length, "replica")) : null,
@@ -305,6 +346,11 @@ export function databasesView() {
       h("td", { class: "c-backups" }, backupsCell(d)),
       h("td", { class: "c-actions" }, rowMenu(d)));
     tr.addEventListener("click", (e) => {
+      if (selecting && narrow.matches && !e.target.closest("button, .menu-wrap, input, select, .c-pick")) {
+        e.preventDefault(); // the name link too: in select mode a tap ticks
+        pick(d.name, !picked.has(d.name), false);
+        return;
+      }
       if (e.target.closest("a, button, .menu-wrap, input, select, .c-pick")) return;
       select(d.name);
     });
@@ -333,6 +379,7 @@ export function databasesView() {
     summary.textContent = all.length ? `${plural(all.length, "database")} · ${running} running${replicas ? ` · ${plural(replicas, "read replica")}` : ""}` : "None yet.";
     renderChips(all);
     fillServers();
+    renderFilterMenu();
     if (!instance(ui.selected)) ui.selected = "";
     const filter = STATUS_FILTERS[ui.status];
     const shown = all.filter(d => (!ui.engine || d.engine === ui.engine) && (!ui.server || (d.server || "local") === ui.server) && (!filter || filter.test(d)) && matches(d, ui.q));
@@ -354,7 +401,7 @@ export function databasesView() {
       const turn = (step) => { pageIndex += step; render(); list.scrollIntoView({ block: "nearest" }); };
       pageNames = rows.slice(from, to).map(r => r.d.name);
       const pickable = can("operator");
-      list.replaceChildren(h("div", { class: "table-wrap fleet-wrap" }, h("table", { id: "fleet-list", class: `fleet${pickable ? " pickable" : ""}` },
+      list.replaceChildren(h("div", { class: "table-wrap fleet-wrap" }, h("table", { id: "fleet-list", class: `fleet${pickable ? " pickable" : ""}${selecting ? " selecting" : ""}` },
         h("caption", { class: "sr-only" }, pickable ? "Databases. Select a row to preview it, or tick rows to act on several." : "Databases. Select a row to preview it."),
         h("thead", null, h("tr", null, pickable ? pickAllCell() : null, headCell("name", "Database", "c-name"), headCell("status", "Status", "c-status"), headCell("port", "Endpoint", "c-endpoint"),
           headCell("size", "Size", "c-size"), headCell("load", "Load", "c-load"), headCell("backups", "Backups", "c-backups"), headCell("", h("span", { class: "sr-only" }, "Actions"), "c-actions"))),
@@ -375,6 +422,7 @@ export function databasesView() {
   const onKey = (e) => {
     if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]") || e.target.closest?.("select, textarea, input:not([type=checkbox])")) return;
     if (ui.selected) closePreview();
+    else if (selecting) setSelecting(false);
     else if (picked.size) { picked.clear(); refreshPicks(); }
   };
   document.addEventListener("keydown", onKey);

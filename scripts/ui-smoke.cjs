@@ -88,7 +88,7 @@ async function run() {
     const firstRun = page.getByRole("heading", { name: "Create your first database" });
     await firstRun.or(page.getByLabel("Next step")).first().waitFor();
 
-    // Create through the sectioned form, starting from the dashboard's engine picker when it is there.
+    // Create through the wizard, starting from the dashboard's engine picker when it is there.
     if (await firstRun.isVisible()) {
       await page.getByRole("button", { name: /^PostgreSQL/ }).click();
     } else {
@@ -96,25 +96,41 @@ async function run() {
       await page.locator("#new-db").click();
     }
     await page.getByRole("heading", { name: "Create database", level: 1 }).waitFor();
+    const next = page.getByRole("button", { name: "Next", exact: true });
+    // Step 1, engine and name: Next waits for a valid name.
+    await next.click();
+    await page.locator(".field-error").filter({ hasText: "lowercase letters" }).first().waitFor();
     await page.getByLabel("DB instance identifier").fill(name);
     await page.getByText("Dev and test", { exact: true }).click();
+    await next.click();
+    // Step 2, size.
     await page.getByText("Custom", { exact: true }).click();
     await page.getByLabel("CPU limit (vCPU)").fill("0.5");
     await page.getByLabel("Memory limit (MiB)").fill("256");
     const quotas = (await api("host")).volumeQuota.state === "supported";
     const disk = page.getByRole("spinbutton", { name: /^Data volume limit \(GiB\)/ });
     await disk.fill(quotas ? "2" : "");
+    await next.click();
+    // Step 3, access and backups.
     await page.getByLabel("Host port", { exact: true }).fill(String(await freePort()));
+    assert.ok(await page.getByRole("switch", { name: /^Apply engine patches automatically/ }).isChecked(), "new databases take engine patches");
+    assert.ok(await page.getByRole("switch", { name: /^Test the latest backup every week/ }).isChecked(), "new databases get restore drills");
+    await next.click();
+    // Step 4: the review, with Edit back to a step, and the optional settings.
+    const reviewCard = page.locator(".review-card");
+    await reviewCard.getByText("Sundays 04:00–04:30 UTC · patches applied automatically").waitFor();
+    await reviewCard.getByText("Weekly, in the maintenance window").waitFor();
+    await reviewCard.getByText("0.5 vCPU · 256 MiB").waitFor();
+    await reviewCard.locator(".review-group", { hasText: "Size" }).getByRole("button", { name: /^Edit/ }).click();
+    await page.locator(".create-steps [aria-current=step]").filter({ hasText: "Size" }).waitFor();
+    await page.locator(".create-steps button").filter({ hasText: "Review" }).click();
+    await reviewCard.waitFor();
     await page.getByLabel("Parameter to add").selectOption("max_connections");
     await page.getByRole("button", { name: "Add parameter" }).click();
     await page.getByLabel("max_connections value").fill("120");
     await page.getByRole("button", { name: "Add tag" }).click();
     await page.getByLabel("Tag key").fill("env");
     await page.getByLabel("Tag value").fill("ci");
-    assert.ok(await page.getByRole("switch", { name: /^Apply engine patches automatically/ }).isChecked(), "new databases take engine patches");
-    assert.ok(await page.getByRole("switch", { name: /^Test the latest backup every week/ }).isChecked(), "new databases get restore drills");
-    await page.locator(".form-summary").getByText("Sundays 04:00–04:30 UTC · patches applied automatically").waitFor();
-    await page.locator(".form-summary").getByText("Weekly, in the maintenance window").waitFor();
     await page.getByRole("button", { name: "Create database" }).click();
     await page.waitForURL(new RegExp(`#/databases/${name}$`), { timeout: 60000 });
     await page.locator("h1 .status").filter({ hasText: "Running" }).waitFor({ timeout: 360000 });
@@ -695,6 +711,29 @@ async function run() {
       await page.goto(`${base}/#/settings/security`);
       await page.getByRole("heading", { name: "Security", level: 1 }).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `horizontal overflow at ${width}px in settings`);
+      await page.goto(`${base}/#/databases/new`);
+      await page.getByRole("heading", { name: "Create database", level: 1 }).waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `horizontal overflow at ${width}px in the create wizard`);
+      if (width === 390) {
+        // The wizard's Back and Next stay at the bottom of the screen.
+        assert.equal(await page.locator(".wizard-nav").evaluate(el => getComputedStyle(el).position), "fixed");
+        // Cards: tick boxes wait for Select, then a tap ticks a card rather than opening it.
+        await page.goto(`${base}/#/databases`);
+        const card = page.locator("tr.fleet-row", { hasText: name }).first();
+        await card.waitFor();
+        assert.ok(!(await card.locator("td.c-pick").isVisible()), "tick boxes wait for Select on phones");
+        await page.getByRole("button", { name: "Select", exact: true }).click();
+        await card.locator(".db-link").click();
+        await page.locator(".bulk-bar").getByText("1 selected").waitFor();
+        assert.ok(page.url().endsWith("#/databases"), "a tap in select mode ticks the card");
+        await page.getByRole("button", { name: "Done", exact: true }).click();
+        await page.locator(".bulk-bar").waitFor({ state: "detached" });
+        // A database: further down, the tabs stay under the top bar, with its name and Connect above them.
+        await page.goto(`${base}/#/databases/${name}`);
+        await page.locator("#tab-panel").waitFor();
+        await page.evaluate(() => scrollTo(0, 600));
+        await page.locator(".db-sticky.stuck .db-mini").getByText(name, { exact: true }).waitFor();
+      }
       if (process.env.OPENRDS_SCREENSHOTS && width !== 320) {
         await page.screenshot({ path: path.join(process.env.OPENRDS_SCREENSHOTS, `openrds-${width}.png`), fullPage: true });
       }
@@ -704,7 +743,7 @@ async function run() {
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await page.getByRole("heading", { name: "Open your workspace" }).waitFor();
     assert.deepEqual(errors, []);
-    console.log("Browser: first-run setup, create with parameters and tags, overview, maintenance window and engine patches, restore drill, backup encryption and its recovery key, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, settings menu, backups tabs, servers, notifications, security settings, audit log, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, bulk tags and snapshots, invite and viewer role, a person's page and scoped access, personal API tokens, two-factor sign-in and its requirement, mobile layout and sign out passed.");
+    console.log("Browser: first-run setup, the create wizard with parameters and tags, overview, maintenance window and engine patches, restore drill, backup encryption and its recovery key, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, settings menu, backups tabs, servers, notifications, security settings, audit log, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, bulk tags and snapshots, invite and viewer role, a person's page and scoped access, personal API tokens, two-factor sign-in and its requirement, phone cards with select mode, sticky tabs and the wizard's bottom bar, and sign out passed.");
   } finally {
     await browser.close();
     if ((await api("storage")).bucket === gateway.bucket) await api("storage", "DELETE");

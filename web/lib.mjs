@@ -353,6 +353,12 @@ export function panel(title, { actions = [], counter = null, description = "", i
 export function empty(symbol, title, hint, ...actions) {
   return h("div", { class: "empty" }, h("span", { class: "empty-icon" }, icon(symbol)), h("h3", null, title), hint && h("p", null, hint), actions.length ? h("div", { class: "row center" }, actions) : null);
 }
+// The same on one line, for a panel that is mostly about something else.
+export function emptyLine(symbol, title, hint) {
+  const el = empty(symbol, title, hint);
+  el.classList.add("compact");
+  return el;
+}
 
 // A sortable data table. columns: [{ key, label, value(row) -> node, sort(row) -> comparable, cls }]
 // A details panel in the style of a cloud console: columns, each with a

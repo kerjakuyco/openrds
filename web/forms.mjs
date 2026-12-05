@@ -147,11 +147,16 @@ function choiceCards(name, options, value, onChange, { label, cls = "" } = {}) {
   return group;
 }
 
+// A numbered section of the restore and modify pages; the create wizard's
+// steps number themselves, so its sections go without.
 function section(n, title, description, ...content) {
   return h("section", { class: "panel form-section" }, h("header", { class: "panel-head" },
-    h("div", null, h("h2", null, h("span", { class: "step" }, String(n)), title), description && h("p", { class: "muted" }, description))),
+    h("div", null, h("h2", null, n ? h("span", { class: "step" }, String(n)) : null, title), description && h("p", { class: "muted" }, description))),
   h("div", { class: "panel-body" }, ...content));
 }
+
+// The create wizard's steps.
+const STEPS = ["Engine", "Size", "Access and backups", "Review"];
 
 const select = (options, value, attrs = {}) => h("select", attrs, options.map(([v, label]) => h("option", { value: String(v), selected: String(v) === String(value) }, label)));
 
@@ -270,10 +275,14 @@ function databaseForm({ mode, eng, initial, source }) {
   const taken = new Set(others.map(d => d.port));
   const note = h("div", { class: "alert error", role: "alert", hidden: true });
   const fields = {};
+  // [step, section]: creating is a wizard of four steps, restoring and
+  // modifying are one page of numbered sections.
+  const wizard = mode === "create";
   const sections = [];
   const changes = new Set();
   const changed = () => changes.forEach(fn => fn());
   let n = 0;
+  const add = (step, title, description, ...content) => { sections.push([step, section(wizard ? null : ++n, title, description, ...content)]); };
 
   // The engine version: chosen when creating; same or newer when restoring.
   const versionSelect = h("select", { id: nextId("version") });
@@ -296,13 +305,13 @@ function databaseForm({ mode, eng, initial, source }) {
     engineCards = choiceCards("engine", state.engines.map(e => ({ value: e.key, title: e.title, detail: ENGINE_TEXT[e.key], logo: true })),
       v.engine, (key) => { v.engine = key; eng = engine(key); v.version = eng.defaultVersion; fillVersions(); fields.port.control.value = suggestPort(key, taken); v.port = Number(fields.port.control.value); rebuildParams(); updateSizes(); changed(); }, { label: "Engine", cls: "cols-3" });
     templateCards = choiceCards("template", Object.entries(TEMPLATES).map(([value, t]) => ({ value, title: t.title, detail: t.detail })), v.template, applyTemplate, { label: "Template", cls: "cols-2" });
-    sections.push(section(++n, "Engine options", "Each database gets its own container and volume.", engineCards, versionField()),
-      section(++n, "Templates", "Good defaults. Change anything below.", templateCards));
+    add(1, "Engine options", "Each database gets its own container and volume.", engineCards, versionField());
+    add(1, "Templates", "Good defaults for the next steps. Change anything there.", templateCards);
   } else if (mode === "restore") {
-    sections.push(section(++n, "Engine", null, keyValues([["Engine", eng.title], ["Source snapshot", `${source.name} · ${source.version ? `${eng.title} ${source.version} · ` : ""}${new Date(source.createdAt).toLocaleString()}`]]), versionField()));
+    add(1, "Engine", null, keyValues([["Engine", eng.title], ["Source snapshot", `${source.name} · ${source.version ? `${eng.title} ${source.version} · ` : ""}${new Date(source.createdAt).toLocaleString()}`]]), versionField());
   } else {
-    sections.push(section(++n, "Engine", null, keyValues([["Engine", `${eng.title} ${initial.version}`], ["DB identifier", initial.name]]),
-      h("p", { class: "muted" }, "To upgrade, use Upgrade on the Settings tab.")));
+    add(1, "Engine", null, keyValues([["Engine", `${eng.title} ${initial.version}`], ["DB identifier", initial.name]]),
+      h("p", { class: "muted" }, "To upgrade, use Upgrade on the Settings tab."));
   }
 
   // Settings
@@ -310,8 +319,12 @@ function databaseForm({ mode, eng, initial, source }) {
     const name = h("input", { type: "text", value: v.name || "", maxlength: "40", autocomplete: "off", spellcheck: "false", placeholder: "orders-prod", required: true });
     name.addEventListener("input", () => { v.name = name.value.trim(); fields.name.setError(""); changed(); });
     fields.name = field("DB instance identifier", name, { hint: "Lowercase letters, digits and hyphens." });
-    sections.push(section(++n, "Settings", null, fields.name,
-      alertBox(h("span", null, "OpenRDS creates user ", h("code", null, eng.user), " and database ", h("code", null, eng.database), "."), "info")));
+    fields.name.step = 1;
+    const who = h("span");
+    const showWho = () => who.replaceChildren("OpenRDS creates user ", h("code", null, eng.user), " and database ", h("code", null, eng.database), ".");
+    showWho();
+    changes.add(showWho);
+    add(1, "Name", null, fields.name, alertBox(who, "info"));
   }
 
   // Instance configuration
@@ -324,6 +337,7 @@ function databaseForm({ mode, eng, initial, source }) {
   const memory = h("input", { type: "number", min: String(eng.minMemoryMiB), step: "1", value: v.memoryMiB || "", placeholder: "Unlimited" });
   fields.cpus = field("CPU limit (vCPU)", cpus, { hint: host ? `This host has ${host.cpus} vCPU.` : "" });
   fields.memory = field("Memory limit (MiB)", memory, { hint: host ? `This host has ${bytes(host.memoryBytes)}.` : "" });
+  fields.cpus.step = fields.memory.step = 2;
   const custom = h("div", { class: "form-grid" }, fields.cpus, fields.memory);
   cpus.addEventListener("input", () => { v.cpus = Number(cpus.value) || 0; fields.cpus.setError(""); changed(); });
   memory.addEventListener("input", () => { v.memoryMiB = Number(memory.value) || 0; fields.memory.setError(""); changed(); });
@@ -341,13 +355,14 @@ function databaseForm({ mode, eng, initial, source }) {
   }
   applySize();
   updateSizes();
-  sections.push(section(++n, "Instance configuration", "Not sure? Start small. You can resize later.", sizeCards, custom));
+  add(2, "Instance configuration", "Not sure? Start small. You can resize later.", sizeCards, custom);
 
   // Storage
   if (mode !== "modify") {
     const disk = h("input", { type: "number", min: "1", max: "65536", step: "1", value: v.diskGiB || "", placeholder: "Uncapped" });
     disk.addEventListener("input", () => { v.diskGiB = Number(disk.value) || 0; fields.disk.setError(""); changed(); });
     fields.disk = field("Data volume limit (GiB)", disk, { optional: true, explain: "Stops one database from filling the disk.", hint: " " });
+    fields.disk.step = 2;
     const quotaChip = h("p", { class: "row" });
     const hint = fields.disk.querySelector(".hint");
     const showQuota = () => {
@@ -358,26 +373,35 @@ function databaseForm({ mode, eng, initial, source }) {
     };
     showQuota();
     changes.add(showQuota);
-    sections.push(section(++n, "Storage", null, quotaChip, fields.disk));
+    add(2, "Storage", null, quotaChip, fields.disk);
   } else {
-    sections.push(section(++n, "Storage", null, keyValues([["Data volume limit", v.diskGiB ? `${v.diskGiB} GiB` : "Uncapped"]]),
-      h("p", { class: "muted" }, v.diskGiB ? "Resize it on the Settings tab while stopped." : "To add a limit, restore a snapshot into a new database.")));
+    add(2, "Storage", null, keyValues([["Data volume limit", v.diskGiB ? `${v.diskGiB} GiB` : "Uncapped"]]),
+      h("p", { class: "muted" }, v.diskGiB ? "Resize it on the Settings tab while stopped." : "To add a limit, restore a snapshot into a new database."));
   }
 
   // Connectivity
   const port = h("input", { type: "number", min: "1024", max: "65535", step: "1", value: v.port, required: true });
   port.addEventListener("input", () => { v.port = Number(port.value); fields.port.setError(""); changed(); });
   fields.port = field("Host port", port, { explain: "Any free port from 1024 to 65535.", hint: "Private to its server." });
+  fields.port.step = 3;
   if (mode !== "modify" && multiServer()) {
     // Where it runs, as cards: free memory first, the roomiest marked.
     const where = choiceCards("server", placeable.map(s => ({ value: s.id, title: s.name,
       detail: s.info ? `${bytes(roomOf(s))} free · ${s.info.cpus} vCPU${s.suggested ? " · most room" : ""}` : s.local ? "This server" : "" })),
     v.server, (id) => { v.server = id; host = hostOf(); fields.port.setError(""); changed(); }, { label: "Server", cls: "cols-3" });
-    sections.push(section(++n, "Server", "Where it runs. You can move it later.", where));
-    sections.push(section(++n, "Connectivity", null, fields.port));
-  } else {
-    sections.push(section(++n, "Connectivity", null, fields.port));
+    add(2, "Server", "Where it runs. You can move it later.", where);
   }
+  // Encryption in transit, beside the port.
+  const tls = h("input", { type: "checkbox", class: "switch", role: "switch", checked: Boolean(v.tls), id: nextId("tls") });
+  tls.addEventListener("change", () => { v.tls = tls.checked; changed(); });
+  const tlsText = () => eng.key === "valkey"
+    ? "Clients must use rediss://. Plain connections stop working."
+    : "Refuse connections without TLS.";
+  const tlsDetail = h("small", null, tlsText());
+  changes.add(() => { tlsDetail.textContent = tlsText(); });
+  add(3, "Connectivity", null, fields.port,
+    h("h3", { class: "sub" }, icon("lock"), "Encryption in transit", help("Encrypts traffic between your app and the database.", "About TLS")),
+    h("label", { class: "check", for: tls.id }, tls, h("span", null, h("strong", null, "Require TLS"), tlsDetail)));
 
   // Backups
   const retention = select([...new Set([...RETENTION, v.retention])].sort((a, b) => a - b).map(d => [d, d === 0 ? "Off — no automated backups" : plural(d, "day")]), v.retention);
@@ -393,12 +417,12 @@ function databaseForm({ mode, eng, initial, source }) {
   };
   [retention, start, length, frequency.control].forEach(c => c.addEventListener("change", syncBackup));
   syncBackup();
-  sections.push(section(++n, "Backup", null, fields.retention, frequency, windowFields));
+  add(3, "Backup", null, fields.retention, frequency, windowFields);
 
   // Maintenance
   const upkeep = maintenanceFields(v.maintenance, v.autoPatch, v.restoreDrills, () => { v.maintenance = upkeep.window(); v.autoPatch = upkeep.autoPatch(); v.restoreDrills = upkeep.restoreDrills(); changed(); });
   v.maintenance = upkeep.window();
-  sections.push(section(++n, "Maintenance", null, upkeep.el));
+  add(3, "Maintenance", null, upkeep.el);
 
   // Additional configuration
   let params = parameterEditor(eng, v.parameters);
@@ -411,26 +435,24 @@ function databaseForm({ mode, eng, initial, source }) {
   }
   const protection = h("input", { type: "checkbox", class: "switch", role: "switch", checked: v.protection, id: nextId("protect") });
   protection.addEventListener("change", () => { v.protection = protection.checked; changed(); });
-  const tls = h("input", { type: "checkbox", class: "switch", role: "switch", checked: Boolean(v.tls), id: nextId("tls") });
-  tls.addEventListener("change", () => { v.tls = tls.checked; changed(); });
-  const tlsText = () => eng.key === "valkey"
-    ? "Clients must use rediss://. Plain connections stop working."
-    : "Refuse connections without TLS.";
-  const tlsDetail = h("small", null, tlsText());
-  changes.add(() => { tlsDetail.textContent = tlsText(); });
   const tags = tagEditor(v.tags);
   tags.onChange(changed);
-  sections.push(section(++n, "Additional configuration", null,
+  // The wizard's last step: what the earlier steps chose, each with Edit.
+  const reviewBody = h("div", { class: "review-groups" });
+  if (wizard) {
+    sections.push([4, h("section", { class: "panel review-card" }, h("header", { class: "panel-head" },
+      h("div", null, h("h2", null, "Review"), h("p", { class: "muted" }, "Check the choices, add anything optional below, then create it."))),
+    h("div", { class: "panel-body" }, reviewBody))]);
+  }
+  add(4, wizard ? "Optional settings" : "Additional configuration", wizard ? "The defaults suit most apps." : null,
+    h("h3", { class: "sub" }, icon("shield"), "Deletion protection", help("While on, nobody can delete the database.", "About deletion protection")),
+    h("label", { class: "check", for: protection.id }, protection, h("span", null, h("strong", null, "Enable deletion protection"), h("small", null, "Blocks deletion until turned off."))),
     h("h3", { class: "sub" }, icon("sliders"), "Engine parameters", help("Tuning settings. The defaults suit most apps.", "About engine parameters")),
     h("p", { class: "muted" }, mode === "modify" ? "Changes need a restart. You choose when." : "Applied at start."),
     paramSlot,
-    h("h3", { class: "sub" }, icon("shield"), "Deletion protection", help("While on, nobody can delete the database.", "About deletion protection")),
-    h("label", { class: "check", for: protection.id }, protection, h("span", null, h("strong", null, "Enable deletion protection"), h("small", null, "Blocks deletion until turned off."))),
-    h("h3", { class: "sub" }, icon("lock"), "Encryption in transit", help("Encrypts traffic between your app and the database.", "About TLS")),
-    h("label", { class: "check", for: tls.id }, tls, h("span", null, h("strong", null, "Require TLS"), tlsDetail)),
     h("h3", { class: "sub" }, icon("tag"), "Tags"),
     h("p", { class: "muted" }, "Labels you can search by."),
-    tags.el));
+    tags.el);
 
   function applyTemplate(key) {
     const t = TEMPLATES[key];
@@ -451,9 +473,10 @@ function databaseForm({ mode, eng, initial, source }) {
     };
   }
 
-  function validate(spec) {
+  // Every problem with the request, as [field, message].
+  function problems(spec) {
     const errors = [];
-    const flag = (f, msg) => { f?.setError(msg); errors.push([f, msg]); };
+    const flag = (f, msg) => { errors.push([f, msg]); };
     if (mode !== "modify") {
       if (!namePattern.test(spec.name || "")) flag(fields.name, "Use 1–40 lowercase letters, digits or hyphens. Start with a letter.");
       else if (others.some(d => d.name === spec.name)) flag(fields.name, "This name is taken.");
@@ -467,34 +490,59 @@ function databaseForm({ mode, eng, initial, source }) {
     if (spec.cpus && (spec.cpus < 0.1 || spec.cpus > 1024)) flag(fields.cpus, "Use at least 0.1, or leave empty.");
     if (spec.memoryMiB && spec.memoryMiB < eng.minMemoryMiB) flag(fields.memory, `${eng.title} needs at least ${eng.minMemoryMiB} MiB.`);
     if (fields.disk && spec.diskGiB && (!Number.isInteger(spec.diskGiB) || spec.diskGiB < 1 || spec.diskGiB > 65536)) flag(fields.disk, "Use a whole number from 1 to 65536, or leave empty.");
-    const firstBad = errors.find(([f]) => f)?.[0];
-    firstBad?.control.focus();
     return errors;
+  }
+
+  // Marks the problems of one wizard step, or of the whole form; the wizard
+  // then opens the first step with one. Focus goes to the first bad field.
+  function validate(spec, step = 0) {
+    const all = problems(spec);
+    const shown = step ? all.filter(([f]) => f?.step === step) : all;
+    Object.values(fields).forEach(f => { if (!step || f.step === step) f.setError(""); });
+    shown.forEach(([f, msg]) => f?.setError(msg));
+    const firstBad = shown.find(([f]) => f)?.[0];
+    if (wizard && !step && firstBad?.step && firstBad.step !== current) show(firstBad.step, false);
+    firstBad?.control.focus();
+    return shown;
   }
 
   // Summary
   const summary = h("div", { class: "summary-body" });
   const capacity = h("div", { class: "capacity" });
-  const submit = h("button", { type: "submit", class: "btn primary wide" }, { create: "Create database", restore: "Restore database", modify: "Continue" }[mode]);
+  // The wizard has its own Create button, under its last step.
+  const submit = wizard ? null : h("button", { type: "submit", class: "btn primary wide" }, { restore: "Restore database", modify: "Continue" }[mode]);
   const aside = h("aside", { class: "form-summary panel" }, h("header", { class: "panel-head" }, h("h2", null, "Summary")), summary, capacity, h("div", { class: "summary-actions" }, submit, h("a", { class: "btn wide", href: mode === "modify" ? `#/databases/${initial.name}` : mode === "restore" ? "#/backups" : "#/databases" }, "Cancel")));
+
+  // [step, label, value]
+  function summaryRows(spec) {
+    return [
+      [1, "Engine", `${eng.title} ${spec.version || ""}`],
+      mode !== "modify" && [1, "Identifier", spec.name || "—"],
+      [2, "Size", spec.cpus || spec.memoryMiB ? `${spec.cpus ? `${spec.cpus} vCPU` : "Shared CPU"} · ${spec.memoryMiB ? mib(spec.memoryMiB) : "shared memory"}` : "Shared host"],
+      [2, "Storage", spec.diskGiB ? `${spec.diskGiB} GiB limit` : "Uncapped"],
+      multiServer() && [2, "Server", serverInfo()?.name || "This server"],
+      [3, "Endpoint", `127.0.0.1:${spec.port || "—"}`],
+      [3, "Encryption", spec.requireTLS ? "TLS required" : eng.key === "valkey" ? "Plain text" : "TLS available"],
+      [3, "Automated backups", spec.backupRetentionDays ? `${plural(spec.backupRetentionDays, "day")} · ${scheduleLabel(spec.backupWindow, spec.backupIntervalHours)}` : "Off"],
+      [3, "Maintenance", `${maintenanceLabel(spec.maintenanceWindow)} · ${spec.autoPatch ? "patches applied automatically" : "you apply patches"}`],
+      [3, "Restore drills", spec.restoreDrills ? (spec.backupRetentionDays ? "Weekly, in the maintenance window" : "Weekly, once there are backups") : "Off"],
+      [4, "Deletion protection", spec.deletionProtection ? "On" : "Off"],
+      [4, "Parameters", Object.keys(spec.parameters).length ? plural(Object.keys(spec.parameters).length, "custom value") : "Engine defaults"],
+      [4, "Tags", Object.keys(spec.tags).length || "None"],
+    ].filter(Boolean);
+  }
+
+  function renderReview() {
+    const rows = summaryRows(read());
+    reviewBody.replaceChildren(...STEPS.slice(0, -1).map((title, i) => h("section", { class: "review-group" },
+      h("div", { class: "review-head" }, h("h3", null, title),
+        h("button", { type: "button", class: "link-btn", onclick: () => show(i + 1) }, "Edit", h("span", { class: "sr-only" }, ` ${title.toLowerCase()}`))),
+      keyValues(rows.filter(([st]) => st === i + 1).map(([, k, val]) => [k, val]), "stacked"))));
+  }
 
   function renderSummary() {
     const spec = read();
-    summary.replaceChildren(keyValues([
-      ["Engine", `${eng.title} ${spec.version || ""}`],
-      mode !== "modify" && ["Identifier", spec.name || "—"],
-      ["Size", spec.cpus || spec.memoryMiB ? `${spec.cpus ? `${spec.cpus} vCPU` : "Shared CPU"} · ${spec.memoryMiB ? mib(spec.memoryMiB) : "shared memory"}` : "Shared host"],
-      ["Storage", spec.diskGiB ? `${spec.diskGiB} GiB limit` : "Uncapped"],
-      multiServer() && ["Server", serverInfo()?.name || "This server"],
-      ["Endpoint", `127.0.0.1:${spec.port || "—"}`],
-      ["Automated backups", spec.backupRetentionDays ? `${plural(spec.backupRetentionDays, "day")} · ${scheduleLabel(spec.backupWindow, spec.backupIntervalHours)}` : "Off"],
-      ["Maintenance", `${maintenanceLabel(spec.maintenanceWindow)} · ${spec.autoPatch ? "patches applied automatically" : "you apply patches"}`],
-      ["Restore drills", spec.restoreDrills ? (spec.backupRetentionDays ? "Weekly, in the maintenance window" : "Weekly, once there are backups") : "Off"],
-      ["Deletion protection", spec.deletionProtection ? "On" : "Off"],
-      ["Encryption", spec.requireTLS ? "TLS required" : eng.key === "valkey" ? "Plain text" : "TLS available"],
-      ["Parameters", Object.keys(spec.parameters).length ? plural(Object.keys(spec.parameters).length, "custom value") : "Engine defaults"],
-      ["Tags", Object.keys(spec.tags).length || "None"],
-    ], "stacked"));
+    summary.replaceChildren(keyValues(summaryRows(spec).map(([, k, val]) => [k, val]), "stacked"));
     if (!host) { capacity.replaceChildren(); return; }
     const alloc = (key, extra) => others.filter(d => isLive(d) && sameServer(d)).reduce((sum, d) => sum + (d[key] || 0), 0) + extra;
     const cpu = alloc("cpus", spec.cpus), memBytes = alloc("memoryMiB", spec.memoryMiB) * 1048576;
@@ -508,8 +556,65 @@ function databaseForm({ mode, eng, initial, source }) {
   renderSummary();
 
   const reach = scope && mode !== "modify" ? alertBox(`You work with databases ${scopeText(scope)}. ${scope.tags?.length ? `The form added the tag ${scope.tags[0].key}=${scope.tags[0].value}.` : "New ones must fit."}`, "info") : null;
-  const form = h("form", { class: "form-layout", novalidate: true }, h("div", { class: "form-main" }, note, reach, ...sections), aside);
-  return { form, read, validate, note, submit, onChange: (fn) => changes.add(fn), get engine() { return eng; }, refresh: renderSummary };
+  if (!wizard) {
+    const form = h("form", { class: "form-layout", novalidate: true }, h("div", { class: "form-main" }, note, reach, ...sections.map(([, el]) => el)), aside);
+    return { form, read, validate, note, submit, steps: null, onChange: (fn) => changes.add(fn), get engine() { return eng; }, refresh: renderSummary };
+  }
+
+  // ---------- the wizard: a rail of steps, one step at a time, and Back and
+  // Next below it (a bar at the bottom of the screen on phones). On wide
+  // screens the summary beside it follows along.
+  let current = 1;
+  const rail = h("ol", { class: "wizard-steps create-steps", "aria-label": "Steps" });
+  const stepEls = STEPS.map((title, i) => h("div", { class: "wizard-step", tabindex: "-1", "aria-label": `Step ${i + 1} of ${STEPS.length}: ${title}`, hidden: i > 0 },
+    ...sections.filter(([st]) => st === i + 1).map(([, el]) => el)));
+  const back = btn([icon("back"), "Back"], () => show(current - 1), "ghost wizard-back-btn");
+  const cancel = h("a", { class: "btn ghost wizard-cancel", href: "#/databases" }, "Cancel");
+  const progress = h("span", { class: "wizard-progress", "aria-hidden": "true" });
+  const primary = h("button", { type: "submit", class: "btn primary wizard-next" });
+  const nav = h("div", { class: "wizard-nav" }, back, cancel, progress, primary);
+  const form = h("form", { class: "form-layout wizard-form", novalidate: true }, h("div", { class: "form-main" }, rail, note, reach, ...stepEls, nav), aside);
+
+  function drawRail() {
+    rail.replaceChildren(...STEPS.map((title, i) => {
+      const k = i + 1;
+      return h("li", { class: k < current ? "done" : k === current ? "current" : "" },
+        h("button", { type: "button", "aria-current": k === current ? "step" : null, onclick: () => goStep(k) },
+          h("span", { class: "wizard-num" }, k < current ? icon("check") : String(k)), h("span", { class: "step-label" }, title)));
+    }));
+  }
+  function show(k, focus = true) {
+    current = k;
+    stepEls.forEach((el, i) => { el.hidden = i + 1 !== k; });
+    drawRail();
+    const last = k === STEPS.length;
+    form.classList.toggle("on-review", last);
+    back.hidden = k === 1;
+    cancel.hidden = k !== 1;
+    primary.replaceChildren(...(last ? ["Create database"] : ["Next", icon("arrow")]));
+    progress.replaceChildren(h("small", null, `Step ${k} of ${STEPS.length}`), h("span", null, STEPS[k - 1]));
+    if (last) renderReview();
+    if (!focus) return;
+    stepEls[k - 1].focus({ preventScroll: true });
+    const top = form.getBoundingClientRect().top + scrollY - 76;
+    if (scrollY > top) scrollTo({ top });
+  }
+  // Forward, each step on the way must be complete.
+  function goStep(k) {
+    for (let st = current; st < k; st++) {
+      if (problems(read()).some(([f]) => f?.step === st)) {
+        if (st !== current) show(st, false);
+        validate(read(), st);
+        return;
+      }
+    }
+    show(k);
+  }
+  show(1, false);
+  return {
+    form, read, validate, note, submit: primary, onChange: (fn) => changes.add(fn), get engine() { return eng; }, refresh: renderSummary,
+    steps: { primary, last: () => current === STEPS.length, next: () => goStep(current + 1) },
+  };
 }
 
 // Wait briefly for a quick validation answer; otherwise follow the long
@@ -547,9 +652,11 @@ export async function createView() {
   const f = databaseForm({ mode: "create", eng: first, initial: { engine: first.key, version: first.defaultVersion, template: "production", size: t.size, cpus: 2, memoryMiB: 4096, port: suggestPort(first.key), retention: t.retention, window: formatWindow(start, 30), maintenance: DEFAULT_MAINTENANCE, autoPatch: true, restoreDrills: true, protection: t.protection, tags: {}, parameters: {} } });
   f.form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    // Next, or Enter in a field, moves on; Create checks every step.
+    if (e.submitter === f.steps.primary && !f.steps.last()) { f.steps.next(); return; }
     const spec = f.read();
     if (f.validate(spec).length) return;
-    launch({ request: api("instances", { method: "POST", body: spec }), label: `Create ${spec.name}`, success: `${spec.name} is ready to accept connections.`, then: `#/databases/${spec.name}`, note: f.note, submit: f.submit });
+    launch({ request: api("instances", { method: "POST", body: spec }), label: `Create ${spec.name}`, success: `${spec.name} is ready to accept connections.`, then: `#/databases/${spec.name}`, note: f.note, submit: e.submitter || f.submit });
   });
   return { el: h("div", null, heading("Create database", "A private database with backups."), f.form), title: "Create database", nav: "databases", crumbs: [["Databases", "#/databases"], ["Create database"]], update: f.refresh };
 }
