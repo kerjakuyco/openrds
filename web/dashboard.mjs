@@ -130,8 +130,9 @@ function databaseCard(d, host) {
   return h("article", { class: "db-card" },
     h("div", { class: "db-card-head" },
       engineLogo(d.engine),
-      h("span", { class: "stack" }, h("a", { class: "open-link", href: `#/databases/${d.name}` }, h("strong", null, d.name)), h("small", null, d.engineLabel)),
-      status(d)),
+      // The status sits under the name, so a long name has the whole width.
+      h("span", { class: "stack" }, h("a", { class: "open-link", href: `#/databases/${d.name}`, title: d.name }, h("strong", null, d.name)),
+        h("span", { class: "db-card-meta" }, h("small", null, d.engineLabel), status(d)))),
     running ? h("div", { class: "usage" },
       h("div", { class: "usage-row" }, h("span", null, "CPU"), bar(cpu / 100), h("strong", null, percent(cpu))),
       h("div", { class: "usage-row" }, h("span", null, "Memory"), bar(memLimit ? d.live.memory / memLimit : 0), h("strong", null, d.memoryMiB ? `${bytes(d.live.memory)} / ${mib(d.memoryMiB)}` : bytes(d.live.memory))))
