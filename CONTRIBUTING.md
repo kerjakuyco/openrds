@@ -31,7 +31,7 @@ go run .
 
 The console opens at http://127.0.0.1:8080. Local state defaults to `.openrds/` and the listener to `127.0.0.1:8080`; override them with `OPENRDS_DATA_DIR` and `OPENRDS_LISTEN`. Database operations use the Docker CLI, daemon and Compose plugin. Metric history needs a unix Docker socket (`/var/run/docker.sock`, or `DOCKER_HOST=unix://…`), which also runs engine commands through the Engine API; elsewhere the Monitoring tab shows live readings instead, and engine commands go through `docker exec`.
 
-To run the packaged version as users do, run `sh install.sh` from your clone. It builds the image, passing the commit as the `OPENRDS_REVISION` build argument so the console knows its version, and starts it with Docker Compose. Updates from the console work from such a clone too, as long as it follows a branch and has no uncommitted changes. To try one without touching your clone, install a second copy with `COMPOSE_PROJECT_NAME=openrds-try OPENRDS_PORT=18090 sh install.sh` from another clone whose `origin` you can push to.
+To run the packaged version as users do, run `sh install.sh` from your clone. It builds the image, passing the commit and its version's name (from `git describe`) as the `OPENRDS_REVISION` and `OPENRDS_VERSION` build arguments so the console knows its version, and starts it with Docker Compose. Run from a clone, it builds what's checked out; piped from the web, it downloads the newest release (or the newest change on `main` with `OPENRDS_CHANNEL=main`). Updates from the console work from such a clone too, as long as it follows a branch and has no uncommitted changes. Choose **Every change** under **Settings → Updates** for a clone without release tags. To try one without touching your clone, install a second copy with `COMPOSE_PROJECT_NAME=openrds-try OPENRDS_PORT=18090 sh install.sh` from another clone whose `origin` you can push to.
 
 The console is plain HTML, CSS and JavaScript modules embedded in the binary, so there is no frontend build step: restart `go run .` to see your changes.
 
@@ -46,7 +46,8 @@ The console is plain HTML, CSS and JavaScript modules embedded in the binary, so
 | `policy.go`, `web/policies.mjs` | Security settings: password rules, the two-factor requirement, session limits, the console allowlist and trusted proxies |
 | `twofactor.go`, `totp.go`, `qr.go`, `web/twofactor.mjs` | Two-factor sign-in: the second step of a sign-in, setup and recovery codes, authenticator codes (RFC 6238) and the QR code encoder |
 | `audit.go`, `web/audit.mjs` | The audit log: monthly files in a hash chain, the newest entries in memory, search, export and the integrity check |
-| `update.go`, `web/updates.mjs` | Updates from the console: checking the branch with git, and the short-lived updater container that pulls, rebuilds, restarts and rolls back |
+| `update.go`, `web/updates.mjs` | Updates from the console: releases or every change on the branch, checked with git, and the short-lived updater container that pulls, rebuilds, restarts and rolls back |
+| `.github/workflows/release.yaml`, `scripts/release-notes.sh` | Releases: checks the head of `main`, tags it and publishes a GitHub release with notes |
 | `serve.go` | Responses on the wire: compressed, revalidated console files and compressed JSON |
 | `library.go` | The backup library and event history in memory, and pages of them with filters and sorting |
 | `users.go`, `users_api.go` | Accounts, invitations and password hashing |
@@ -77,6 +78,8 @@ The console is plain HTML, CSS and JavaScript modules embedded in the binary, so
 | `notify.go` | Notifications: health and disk checks, the event categories, and messages to Slack, Discord, Telegram, webhooks and email |
 | `web/` | The console: HTML, CSS and JavaScript modules |
 | `web/nav.mjs`, `web/settings-hub.mjs` | The sidebar, and the Settings page with its menu of sections under `#/settings/…` |
+| `web/settings-kit.mjs` | What every settings section shares: a heading with one line, rows with the name and a hint beside the control, and the bar that saves a page's changes together |
+| `web/start.mjs` | Getting started: the checklist that ticks itself off, with the next step on top, and the sidebar card |
 | `web/databases.mjs`, `web/bulk.mjs` | The database list with its preview, and bulk actions on the ticked rows: start, stop, reboot, snapshot and tags, three at a time |
 | `web/icons.svg` | The icon sprite, with the engine logos (their sources are in [NOTICE](NOTICE)) |
 | `web/fonts/` | Source Sans 3 and IBM Plex Mono (Latin subsets), self-hosted, with their SIL Open Font License texts |
@@ -142,7 +145,13 @@ We use [Conventional Commits](https://www.conventionalcommits.org/) with a [gitm
 🔧 chore: add issue templates
 ```
 
-Use `✨ feat` for features, `🐛 fix` for bug fixes, `📝 docs` for documentation, `♻️ refactor` for code changes that keep behavior, `✅ test` for tests and `🔧 chore` for everything else. Keep the subject short and in the imperative mood.
+Use `✨ feat` for features, `🐛 fix` for bug fixes, `⚡️ perf` for speedups, `📝 docs` for documentation, `♻️ refactor` for code changes that keep behavior, `✅ test` for tests and `🔧 chore` for everything else. Keep the subject short and in the imperative mood. Release notes are made from the subjects of `feat`, `fix` and `perf` commits, so write them for the people who run OpenRDS.
+
+## Releases
+
+Installs follow releases by default, so a merged change reaches them with the next release. Versions follow [Semantic Versioning](https://semver.org/) with a `v`: `v0.2.0`. While the version starts with `0.`, a new feature raises the middle number and fixes alone raise the last one.
+
+To release, a maintainer runs the **Release** workflow from the Actions tab on `main`, with the new version. It runs the same checks as every push on the head of `main`, then tags that commit, an annotated tag holding the notes, and publishes a GitHub release with notes from `scripts/release-notes.sh`: the `feat`, `fix` and `perf` commits since the previous release. Preview them with `sh scripts/release-notes.sh v0.2.0`. Installs on the stable channel offer the release at their next check. Tags are never moved or deleted once pushed: installs may already run them. Fix a bad release with a new one.
 
 ## Pull requests
 

@@ -10,6 +10,7 @@ Run PostgreSQL, MySQL and Valkey on one Ubuntu VPS with tested backups, encrypte
 monitoring, TLS and an RDS-style console. No cloud bill.
 
 [![Checks](https://github.com/kerjakuyco/openrds/actions/workflows/checks.yaml/badge.svg)](https://github.com/kerjakuyco/openrds/actions/workflows/checks.yaml)
+[![Latest release](https://img.shields.io/github/v/release/kerjakuyco/openrds?sort=semver)](https://github.com/kerjakuyco/openrds/releases)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Go version](https://img.shields.io/github/go-mod/go-version/kerjakuyco/openrds?logo=go&logoColor=white)](go.mod)
 [![GitHub stars](https://img.shields.io/github/stars/kerjakuyco/openrds?style=flat&logo=github)](https://github.com/kerjakuyco/openrds/stargazers)
@@ -56,7 +57,7 @@ Each database runs in its own container with its own volume, network and generat
 - **Alarms on what matters.** Recommended alarms watch every database from the start: CPU, memory, connections, replica lag, data volume and server disks above a threshold for a few minutes, plus long-running statements. Change the thresholds, add your own for a few databases or a tag, and see what fires on the dashboard.
 - **Engine patches in a maintenance window.** Each database runs one exact build of its engine image until a patch applies. New builds, such as PostgreSQL 18.7 or a rebuild with operating system fixes, apply in a weekly window you choose, replicas first and after a snapshot, or wait for you to apply them.
 - **Alerts where you work.** Slack, Discord, Telegram, webhook or email messages when an alarm fires, a database turns unhealthy, crashes or runs out of memory, an operation fails, disk space runs low, an engine patch is ready, or sign-ins are locked, a recovery code is used and security settings change.
-- **Updates from the dashboard.** The console checks for new versions and lists what changed. **Update now** rebuilds and restarts the console while your databases keep running, and goes back to the old version by itself if the new one doesn't start.
+- **Updates from the dashboard.** The console checks for new releases and lists what changed, or follows every change on `main` if you choose. **Update now** rebuilds and restarts the console while your databases keep running, and goes back to the old version by itself if the new one doesn't start.
 - **Simple to run.** One Go binary and Docker on an Ubuntu LTS server. No external services, no frontend build step.
 
 ## Supported engines
@@ -90,10 +91,10 @@ A database keeps its version until you upgrade it: **Upgrade** moves it to a new
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/audit.png" alt="Settings → Audit log: who signed in or changed what, from which address and browser, and the outcome"><p align="center"><b>Audit log</b></p></td>
-    <td width="50%"><img src="docs/images/security.png" alt="Settings → Security: password rules, two-factor sign-in requirement, session and idle limits, audit log retention and allowed addresses"><p align="center"><b>Security settings</b></p></td>
+    <td width="50%"><img src="docs/images/security.png" alt="Settings → Security: sign-in rules, two-factor sign-in for admins, session and idle limits, and a change waiting in the save bar"><p align="center"><b>Security settings</b></p></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/updates.png" alt="Settings → Updates: the version that runs, the new changes since, and the Update now button"><p align="center"><b>Updates from the dashboard</b></p></td>
+    <td width="50%"><img src="docs/images/updates.png" alt="Settings → Updates: the version that runs, its release channel, the new release with its changes and notes, and the Update now button"><p align="center"><b>Updates from the dashboard</b></p></td>
     <td width="50%"><img src="docs/images/users.png" alt="Settings → Users: people, their roles, status and two-factor sign-in, and pending invitations"><p align="center"><b>Users and roles</b></p></td>
   </tr>
   <tr>
@@ -143,7 +144,7 @@ Later, **Settings → Updates** shows when a new version is out and installs it 
 
 <br>
 
-The installer downloads OpenRDS into `~/openrds` with git (and offers to install git first if it's missing), offers to install Docker with Docker's official script if it is missing, asks whether to open the console from your browser, builds and starts the console, and then prints what to open. It continues with `sudo` when your user cannot use Docker. Set `OPENRDS_YES=1` to accept its questions, `OPENRDS_PUBLIC=1` or `0` to open the console or keep it private without asking, `OPENRDS_PUBLIC_IP` when the server knows only a private address, or `OPENRDS_DIR` to choose another folder.
+The installer downloads the newest release of OpenRDS into `~/openrds` with git (and offers to install git first if it's missing), offers to install Docker with Docker's official script if it is missing, asks whether to open the console from your browser, builds and starts the console, and then prints what to open. It continues with `sudo` when your user cannot use Docker. Set `OPENRDS_YES=1` to accept its questions, `OPENRDS_PUBLIC=1` or `0` to open the console or keep it private without asking, `OPENRDS_PUBLIC_IP` when the server knows only a private address, `OPENRDS_CHANNEL=main` to follow every change on `main` instead of releases, or `OPENRDS_DIR` to choose another folder.
 
 To update, choose **Update now** under **Settings → Updates**, or run the install command again (in a clone of your own, run `git pull` and then `sh install.sh`). Both keep your databases, backups, accounts and the console's address, and the databases keep running.
 
@@ -169,7 +170,7 @@ flowchart LR
 ```
 
 - **One control plane.** A single Go binary serves the console and the HTTP API. It makes changes with Docker Compose, and reads status and metrics and runs engine commands through the Docker Engine API: on its own server through the Docker socket, on others as Docker over SSH with pinned host keys. It serves HTTPS itself, with a certificate from the installation's own authority or, for a domain, from Let's Encrypt over ACME. Its state (accounts, sessions, the audit log, database metadata, certificates, backups) lives in one Docker volume, with backup and event lists kept in memory so pages come back in milliseconds.
-- **Updates that undo themselves.** The install is a git checkout. To update, the console starts a short-lived container from its own image that moves the checkout forward, rebuilds the images and restarts the console with Compose; if the new version doesn't become healthy, it puts the old images back. Databases are separate Compose projects, so they keep running.
+- **Updates that undo themselves.** The install is a git checkout of a release tag (or of `main`, on that channel). To update, the console starts a short-lived container from its own image that moves the checkout forward, rebuilds the images and restarts the console with Compose; if the new version doesn't become healthy, it puts the old images back. Databases are separate Compose projects, so they keep running.
 - **Isolated databases.** Every database is its own Compose project, with its own network, data volume and random password. Ports are published on the server's loopback interface only.
 - **Opt-in internet access.** A small gateway container forwards connections from allowed addresses only, and logs every attempt.
 - **Backups off the server.** Backups are logical dumps; for point-in-time recovery, PostgreSQL's are physical base backups with archived WAL, and MySQL's record their position in the binary logs OpenRDS copies every minute. They are stored on the server and, when you connect storage, copied to an S3-compatible bucket with signed requests, encrypted on the server first when you turn encryption on. A weekly restore drill restores each database's newest backup into a throwaway database to prove it opens.

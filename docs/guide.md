@@ -367,15 +367,15 @@ docker compose exec openrds openrds rotate-api-key
 
 ## Security settings
 
-Admins change these under **Settings → Security**. Each panel saves on its own, and the change is recorded in the audit log and sent to the **Security** notification channels.
+Admins change these under **Settings → Security**, in four groups: Sign-in, Sessions, Console access and Audit log. Changing anything brings up a bar at the foot of the page: **Save changes** saves them all at once, and **Discard** puts back what was saved. Each save is recorded in the audit log and sent to the **Security** notification channels.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Minimum length** | 10 characters | 10 to 64 characters, for new passwords. |
-| **Block easy-to-guess passwords** | On | Refuses common words and patterns, repeated or sequential characters, and the person's own name. |
-| **Two-factor sign-in: require it for** | No one: each person decides | Administrators, or everyone. Anyone it applies to without it sets it up before going on; see [Two-factor sign-in](#two-factor-sign-in). |
+| **Minimum password length** | 10 characters | 10 to 64 characters, for new passwords. |
+| **Block easy passwords** | On | Refuses common words and patterns, repeated or sequential characters, and the person's own name. |
+| **Require two-factor sign-in** | No one: each person decides | Administrators, or everyone. Anyone it applies to without it sets it up before going on; see [Two-factor sign-in](#two-factor-sign-in). |
 | **Sign out after** | 12 hours | 1 hour to 1 week from sign-in. Shortening it ends older sessions at once. |
-| **Sign out when idle for** | Never | 5 minutes to 24 hours without use, and no longer than the session. |
+| **Sign out when idle** | Never | 5 minutes to 24 hours without use, and no longer than the session. |
 | **Allowed addresses** | Anyone who reaches the console | Addresses or ranges, such as `203.0.113.7` or `203.0.113.0/24`, that may open the console. The server itself is always let in, so the command line keeps working, and `/healthz` always answers. OpenRDS refuses a list that leaves out the address you are saving from. |
 | **Trusted proxies** | None | The addresses of reverse proxies in front of the console. OpenRDS then takes a visitor's address from `X-Forwarded-For` (the last address that isn't a trusted proxy) and HTTPS from `X-Forwarded-Proto`; anyone else's headers are ignored. |
 | **Keep entries for** | 1 year | How long the audit log keeps entries: 90 days to 5 years in the console, 30 days to 10 years through the API. |
@@ -420,9 +420,16 @@ The console's own server needs only SSH, 443 and 80 open in a provider's firewal
 
 ## Updates
 
-OpenRDS follows the branch of the repository it was installed from, `main`, so every change merged there is a new version. **Settings → Updates** shows the version the console runs, when it last looked for new ones, and what changed since, newest first. It looks every 6 hours by itself (`OPENRDS_UPDATE_CHECK_INTERVAL`: at least `10m`, or `0` for never), and **Check now** looks at once. While a new version waits, admins see a dot beside **Settings** in the sidebar, the number of changes beside **Updates** in the settings menu, and a recommendation on the dashboard.
+OpenRDS comes in numbered releases, such as `v0.2.0`. **Settings → Updates** shows the version the console runs, when it last looked for new ones, and what changed since, newest first, with each release marked and a link to its release notes. It looks every 6 hours by itself (`OPENRDS_UPDATE_CHECK_INTERVAL`: at least `10m`, or `0` for never), and **Check now** looks at once. While a new version waits, admins see a dot beside **Settings** in the sidebar, the number of changes beside **Updates** in the settings menu, and a recommendation on the dashboard.
 
-![Settings → Updates with three new changes and the Update now button](images/updates.png)
+Under **Update channel** on the same page, choose which versions the install takes:
+
+- **Releases**, the default. A release is a tag such as `v0.2.0` on `main`, made once the checks pass on it. Between releases nothing is offered.
+- **Every change.** Each change merged into `main`, as soon as it's there: the newest features, with less testing. Its versions read like `v0.2.0 + 3`, the third change after `v0.2.0`.
+
+Switching only changes what's offered; nothing installs until **Update now**. Updates only move forward: back on **Releases** from a change after the newest release, OpenRDS waits for the next release instead of going back. The channel is kept in the install folder's git config (`openrds.channel`), so running the install command again follows it too, and `OPENRDS_CHANNEL=main` or `stable` chooses it from the command line.
+
+![Settings → Updates on the Releases channel: v0.2.0 is out with four changes, its release notes and the Update now button](images/updates.png)
 
 **Update now** installs the newest version. Admins confirm it, and enter their password again if they last did more than 15 minutes ago. Then:
 
@@ -434,7 +441,7 @@ Databases are containers of their own, so they keep running and serving your app
 
 Updating from the console needs the standard install from the [install guide](install.md), a folder without hand-made changes (`git status` shows none), and a server that can reach GitHub. Otherwise the page says what's missing; running the install command again updates OpenRDS too. Running operations, such as a snapshot, a restore or a move, must finish first, and automated backups due during the update run right after it.
 
-Under the hood: a container can't restart itself, so the console starts a short-lived container, `openrds-update`, from its own image, with the Docker socket, the control volume and the install folder. It runs git as the folder's owner and Docker Compose, writes its progress to `update/run.json` in the control volume, and removes itself when it's done. The previous console image stays as `openrds-openrds:rollback` until the next update. `docker compose exec openrds openrds version` prints the commit the console was built from.
+Under the hood: a container can't restart itself, so the console starts a short-lived container, `openrds-update`, from its own image, with the Docker socket, the control volume and the install folder. It runs git as the folder's owner and Docker Compose, writes its progress to `update/run.json` in the control volume, and removes itself when it's done. The previous console image stays as `openrds-openrds:rollback` until the next update. `docker compose exec openrds openrds version` prints the version and the commit the console was built from, such as `v0.2.0 (1a2b3c4)`.
 
 ## Alarms
 
@@ -479,7 +486,7 @@ For email, set up the server first: host, port, STARTTLS or TLS, an optional use
 
 | Console area | What you can do |
 | --- | --- |
-| **Getting started** | Follow a checklist that ticks itself off: create a database, connect an application, turn on automated backups, keep a copy off the VPS, and invite your team. It also explains the main ideas in plain language. A small card at the foot of the sidebar shows your progress until you finish or hide it. |
+| **Getting started** | Follow a checklist that ticks itself off: create a database, connect your app, turn on automated backups, keep a copy off the server, and invite your team. Your next step stands at the top with its button, and **Good to know** sums up the main ideas in a line each. A small card at the foot of the sidebar shows your progress until you finish, or until you choose **Hide from sidebar**. |
 | **Dashboard** | On a new server, pick an engine to create your first database. Afterwards, see your databases with live CPU and memory, recommendations (unhealthy databases, firing alarms, engine patches to apply, backups off or missing, backups that failed a restore drill, low disk space for backups, a disk that's missing or nearly full, unencrypted backup copies, no notification channel, pending restarts, unprotected production databases, open or unencrypted public databases, a new version of OpenRDS), resources with CPU and memory allocation, and recent activity. |
 | **Databases** | Filter by name, port, tag, engine, status or server; sort by any column; select a database to preview it, and use **Modify** or **Actions** (start, stop, reboot, take snapshot, move, delete). Long lists show 50 at a time, with a source's replicas on its page. Each database page follows the RDS console: a summary, then tabs for its overview, how to connect, database users, monitoring, performance, backups, settings, and logs and events. |
 | **Backups** | Every recovery point, with tabs for **All**, **Snapshots** and **Automated**: restore, download, test a restore, keep or delete them, and see which ones a [restore drill](#restore-drills) verified. Pages of 50, sorted by any column and filtered by database. **Schedules** shows one row per database with its schedule, how many backups it keeps, its last and next backup, and a **Turn on** or **Change** button that edits the schedule in place. |
@@ -525,5 +532,5 @@ Further down a database's page, its tabs stay at the top of the screen. On a pho
 - Other servers are in `servers/`, and the console's SSH key, pinned host keys and SSH settings in `ssh/`. The key opens Docker on every server, so treat the control volume as secret.
 - Disks you added are in `disks/`. A database on one keeps its data in `openrds/` at the disk's mount point: data volumes in `openrds/volumes/` and data volume limits in `openrds/images/`. OpenRDS's lines in `/etc/fstab` start with `# openrds disk`, and the file as it was before the last change is `/etc/fstab.openrds-previous`.
 - The install folder's `compose.override.yaml`, written by the installer, opens the console to the internet (see [Domain and HTTPS](#domain-and-https)). Git ignores it, and updates keep it.
-- To update: choose **Update now** under **Settings → Updates**, run the install command again, or pull your chosen revision and run `sh install.sh`. Rebuilding the dashboard preserves existing database containers, volumes, and credentials. Existing databases keep automated backups off until you set a retention period. `docker compose down` in the checkout stops the dashboard; **`down -v` also deletes the control volume**.
+- To update: choose **Update now** under **Settings → Updates**, run the install command again, or check out the version you want (`git checkout v0.2.0` on a branch, or `git pull`) and run `sh install.sh`. Rebuilding the dashboard preserves existing database containers, volumes, and credentials. Existing databases keep automated backups off until you set a retention period. `docker compose down` in the checkout stops the dashboard; **`down -v` also deletes the control volume**.
 - To rotate the API key, choose **Rotate key** under **Settings → Security**, or run `docker compose exec openrds openrds rotate-api-key`. Browsers that signed in with the old key sign in again; people who signed in with a password stay signed in. To sign everyone out, run `docker compose stop openrds`, `docker compose run --rm --no-deps --entrypoint rm openrds /var/lib/openrds/sessions.json`, then `docker compose up -d`.

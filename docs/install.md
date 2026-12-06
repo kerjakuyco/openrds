@@ -327,7 +327,9 @@ You can also update on the server: run the install command again.
 curl -fsSL https://raw.githubusercontent.com/kerjakuyco/openrds/main/install.sh | sh
 ```
 
-It downloads the newest version into `~/openrds`, rebuilds the console and keeps your databases, backups, accounts and the console's address, without asking again. To update a copy you cloned yourself, run `git pull` and then `sh install.sh` in it. Installed OpenRDS before updates came to the console? Run the install command once more, and **Settings → Updates** works from then on.
+It downloads the newest release into `~/openrds`, rebuilds the console and keeps your databases, backups, accounts and the console's address, without asking again. To update a copy you cloned yourself, run `git pull` and then `sh install.sh` in it. Installed OpenRDS before updates came to the console? Run the install command once more, and **Settings → Updates** works from then on.
+
+OpenRDS installs releases, such as `v0.2.0`. To take every change merged into `main` instead, as soon as it's there, choose **Every change** under **Settings → Updates**, or install with `OPENRDS_CHANNEL=main`: `curl -fsSL https://raw.githubusercontent.com/kerjakuyco/openrds/main/install.sh | OPENRDS_CHANNEL=main sh`. [More about channels](guide.md#updates). Installed OpenRDS before releases? Your next update moves it to the first release after your version, and it follows releases from then on.
 
 Installed OpenRDS before the console could open from the browser? Run the install command with `OPENRDS_PUBLIC=1` once to open it: `curl -fsSL https://raw.githubusercontent.com/kerjakuyco/openrds/main/install.sh | OPENRDS_PUBLIC=1 sh`.
 
@@ -388,7 +390,7 @@ Then open http://127.0.0.1:9090.
 
 **"permission denied" when I run `docker` myself.** Your user isn't in the `docker` group, which is fine: OpenRDS doesn't need it. Use `sudo docker …`, or add yourself with `sudo usermod -aG docker $USER` and sign in again.
 
-**I'm signed out too often.** An admin can change **Sign out after** and **Sign out when idle for** under **Settings → Security**. Sensitive actions, such as revealing a password, ask for your password again after 15 minutes either way.
+**I'm signed out too often.** An admin can change **Sign out after** and **Sign out when idle** under **Settings → Security**. Sensitive actions, such as revealing a password, ask for your password again after 15 minutes either way.
 
 **I forgot the administrator password.** On the server, run this and open the link it prints (through your tunnel, with a private console):
 
@@ -422,6 +424,6 @@ cd ~/openrds && sudo docker compose exec openrds openrds reset-two-factor YOUR_U
 cd ~/openrds && sudo docker compose logs --tail 100 openrds
 ```
 
-If you're stuck, [open an issue](https://github.com/kerjakuyco/openrds/issues) with your OpenRDS version (under **Settings → Updates**, or `git -C ~/openrds log -1 --oneline`), your Ubuntu and Docker versions (`lsb_release -d; docker version --format '{{.Server.Version}}'`), and what you saw.
+If you're stuck, [open an issue](https://github.com/kerjakuyco/openrds/issues) with your OpenRDS version (under **Settings → Updates**, or `docker compose -f ~/openrds/compose.yaml exec openrds openrds version`), your Ubuntu and Docker versions (`lsb_release -d; docker version --format '{{.Server.Version}}'`), and what you saw.
 
 For every feature in detail, read the [user guide](guide.md).
