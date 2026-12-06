@@ -1,0 +1,64 @@
+name: Release
+# Run by hand from the Actions tab, on main, with the new version. It checks
+# the head of main as every push is checked, then tags it and publishes a
+# GitHub release with notes from the commits since the previous release.
+# Installs on the stable channel offer it from then on.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The new version, such as v0.2.0
+        required: true
+        type: string
+concurrency: release
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: check
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || fail "Releases come from main."
+          echo "$VERSION" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || fail "$VERSION isn't a version such as v0.2.0."
+          ! git rev-parse --quiet --verify "refs/tags/$VERSION" >/dev/null || fail "$VERSION is out already."
+          newest=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          if [ -n "$newest" ] && [ "$(printf '%s\n%s\n' "$newest" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
+            fail "$VERSION must come after $newest."
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  checks:
+    needs: prepare
+    uses: ./.github/workflows/checks.yaml
+    with:
+      ref: ${{ needs.prepare.outputs.commit }}
+  release:
+    needs: [prepare, checks]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+      - env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sh scripts/release-notes.sh "$VERSION" "$COMMIT" > "$RUNNER_TEMP/notes.md"
+          printf 'OpenRDS %s\n\n' "$VERSION" | cat - "$RUNNER_TEMP/notes.md" > "$RUNNER_TEMP/tag.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag --annotate --cleanup=verbatim --file "$RUNNER_TEMP/tag.txt" "$VERSION" "$COMMIT"
+          git push origin "refs/tags/$VERSION"
+          gh release create "$VERSION" --verify-tag --title "OpenRDS $VERSION" --notes-file "$RUNNER_TEMP/notes.md"

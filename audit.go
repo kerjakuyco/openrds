@@ -729,6 +729,7 @@ var auditActions = map[string]string{
 	"PUT /api/site":                                    "Change the console’s domain",
 	"POST /api/site/retry":                             "Retry the console’s certificate",
 	"POST /api/update":                                 "Start OpenRDS update",
+	"PUT /api/update/channel":                          "Change update channel",
 	"GET /api/audit/export":                            "Export audit log",
 }
 

@@ -7,6 +7,8 @@
 #   OPENRDS_PUBLIC=1|0   open the console at https:// and the server's address,
 #                        or keep it private, without asking; also on updates
 #   OPENRDS_PUBLIC_IP    the server's public address, when it can't be found
+#   OPENRDS_CHANNEL      stable, the default: the newest release; or main: every
+#                        change on main. Updates keep following the one chosen.
 set -eu
 
 REPO="https://github.com/kerjakuyco/openrds"
@@ -40,7 +42,45 @@ case "$0" in
 esac
 
 # 1. Fetch the source when this script was downloaded on its own. OpenRDS
-#    updates itself with git, so the installer adds git when it's missing.
+#    updates itself with git, so the installer adds git when it's missing. It
+#    installs the newest release, or the newest change on main for the main
+#    channel. The channel goes into the checkout's git config, where the
+#    console reads it, so updates from the console follow it too.
+case "${OPENRDS_CHANNEL:-}" in
+  "" | stable | main) ;;
+  *) die "OPENRDS_CHANNEL is stable or main." ;;
+esac
+
+# Move a checkout to the version its channel offers. A new one ($2 = new) is
+# set to it; one already installed only moves forward.
+to_version() {
+  [ -z "${OPENRDS_CHANNEL:-}" ] || git -C "$1" config openrds.channel "$OPENRDS_CHANNEL"
+  # A checkout an older installer made with --depth 1 gets its history, without
+  # the files of old commits, so git can tell which releases come before it.
+  if [ "$(git -C "$1" rev-parse --is-shallow-repository)" = true ]; then
+    git -C "$1" fetch --quiet --tags --force --unshallow --filter=blob:none
+  else
+    git -C "$1" fetch --quiet --tags --force
+  fi
+  target="@{upstream}"
+  name="the newest change on main"
+  if [ "$(git -C "$1" config openrds.channel || true)" != main ]; then
+    tag=$(git -C "$1" tag --list 'v*' --merged "@{upstream}" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+    if [ -n "$tag" ]; then
+      target=$tag name=$tag
+    else
+      say "No release of OpenRDS is out yet, so this is the newest change on main."
+    fi
+  fi
+  if [ "${2:-}" = new ]; then
+    git -C "$1" reset --quiet --hard "$target"
+  elif git -C "$1" merge-base --is-ancestor HEAD "$target"; then
+    git -C "$1" merge --quiet --ff-only "$target"
+  else
+    say "The copy in $1 is newer than $name, so it stays as it is."
+  fi
+}
+
 if [ ! -f "$here/compose.yaml" ]; then
   dir="${OPENRDS_DIR:-$HOME/openrds}"
   if ! command -v git >/dev/null 2>&1 && [ "$os" = Linux ] && command -v apt-get >/dev/null 2>&1 &&
@@ -54,22 +94,34 @@ if [ ! -f "$here/compose.yaml" ]; then
   fi
   if [ -d "$dir/.git" ] && command -v git >/dev/null 2>&1; then
     step "Updating OpenRDS in $dir"
-    git -C "$dir" pull --ff-only
+    to_version "$dir"
   elif [ -f "$dir/compose.yaml" ] && command -v git >/dev/null 2>&1; then
     # A copy downloaded without git becomes a checkout, so it can update itself.
+    # Files it doesn't have from git, such as compose.override.yaml, stay.
     step "Updating OpenRDS in $dir"
-    git -C "$dir" init --quiet
-    git -C "$dir" remote add origin "$REPO.git" 2>/dev/null || git -C "$dir" remote set-url origin "$REPO.git"
-    git -C "$dir" fetch --quiet --depth 1 origin main
-    git -C "$dir" checkout --quiet --force -B main origin/main
+    rm -rf "$dir/.openrds-clone"
+    git clone --quiet --filter=blob:none --no-checkout "$REPO.git" "$dir/.openrds-clone"
+    mv "$dir/.openrds-clone/.git" "$dir/.git"
+    rmdir "$dir/.openrds-clone"
+    to_version "$dir" new
   elif command -v git >/dev/null 2>&1; then
     step "Downloading OpenRDS into $dir"
-    git clone --depth 1 "$REPO.git" "$dir"
+    # Every commit, without the files of old ones: small, and git can tell
+    # which version comes after which.
+    git clone --quiet --filter=blob:none --no-checkout "$REPO.git" "$dir"
+    to_version "$dir" new
   else
     command -v curl >/dev/null 2>&1 || die "install git or curl first, then run this again."
     step "Downloading OpenRDS into $dir"
+    ref=heads/main
+    if [ "${OPENRDS_CHANNEL:-}" != main ]; then
+      # GitHub sends /releases/latest on to the newest release's page.
+      latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$REPO/releases/latest" 2>/dev/null || true)
+      case "${latest##*/}" in v[0-9]*) ref="tags/${latest##*/}" ;; esac
+    fi
     mkdir -p "$dir"
-    curl -fsSL "$REPO/archive/refs/heads/main.tar.gz" | tar -xz -C "$dir" --strip-components 1
+    curl -fsSL "$REPO/archive/refs/$ref.tar.gz" | tar -xz -C "$dir" --strip-components 1
+    case "$ref" in tags/*) printf '%s\n' "${ref#tags/}" > "$dir/.version" ;; esac # for the build, without git
   fi
   exec sh "$dir/install.sh"
 fi
@@ -223,9 +275,12 @@ if [ "$os" = Linux ]; then
 fi
 
 # 4. Build and start. Existing databases, backups and accounts are kept. The
-#    commit goes into the build, so the console knows which version it runs.
+#    commit and its version's name, such as v0.2.0, go into the build, so the
+#    console knows which version it runs.
 OPENRDS_REVISION=$(git -c safe.directory='*' -C "$here" rev-parse HEAD 2>/dev/null || true)
-export OPENRDS_REVISION
+OPENRDS_VERSION=$(git -c safe.directory='*' -C "$here" describe --tags --match 'v[0-9]*' --exclude 'v*-*' HEAD 2>/dev/null ||
+  cat "$here/.version" 2>/dev/null || true)
+export OPENRDS_REVISION OPENRDS_VERSION
 step "Building OpenRDS (the first time takes a few minutes)"
 docker compose --profile helper build --quiet
 step "Starting OpenRDS"
@@ -237,7 +292,7 @@ url=$(docker compose exec -T openrds printenv OPENRDS_PUBLIC_URL 2>/dev/null || 
 sudo=""
 [ -n "${SUDO_USER:-}" ] && sudo="sudo "
 
-printf '\nOpenRDS is running.\n\n'
+printf '\nOpenRDS%s is running.\n\n' "${OPENRDS_VERSION:+ $OPENRDS_VERSION}"
 case "$url" in
   https://*)
     say "  Open $url in your browser."

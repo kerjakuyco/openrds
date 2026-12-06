@@ -6,6 +6,7 @@ services:
       target: runtime
       args:
         OPENRDS_REVISION: ${OPENRDS_REVISION:-}
+        OPENRDS_VERSION: ${OPENRDS_VERSION:-}
     init: true
     restart: unless-stopped
     stop_grace_period: 30s

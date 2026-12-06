@@ -127,6 +127,7 @@ func TestPlanFromTheConsoleContainer(t *testing.T) {
 func TestCheckFindsNewVersions(t *testing.T) {
 	_, install, git := updateRepos(t)
 	withRevision(t, git(install, "rev-parse", "HEAD"))
+	git(install, "config", "openrds.channel", "main")
 	t.Setenv("OPENRDS_SOURCE_DIR", install)
 	var m *manager
 	m = testManager(t, func(_ context.Context, _ []string, _ io.Reader, out io.Writer, args ...string) error {
@@ -143,8 +144,12 @@ func TestCheckFindsNewVersions(t *testing.T) {
 	if c.Behind != 2 || len(c.Changes) != 2 || c.Changes[0].Subject != "📝 docs: third" || c.Changes[1].Subject != "🐛 fix: second" {
 		t.Fatalf("changes: %d %+v", c.Behind, c.Changes)
 	}
-	if c.Current == nil || c.Current.Subject != "✨ feat: first" || c.Latest == nil || c.Latest.Revision != c.Changes[0].Revision || c.Branch != "origin/main" {
-		t.Fatalf("current %+v latest %+v branch %q", c.Current, c.Latest, c.Branch)
+	if c.Current == nil || c.Current.Subject != "✨ feat: first" || c.Latest == nil || c.Latest.Revision != c.Changes[0].Revision ||
+		c.Branch != "origin/main" || c.Channel != "main" || c.Current.Name != "" {
+		t.Fatalf("current %+v latest %+v branch %q channel %q", c.Current, c.Latest, c.Branch, c.Channel)
+	}
+	if shallow := git(install, "rev-parse", "--is-shallow-repository"); shallow != "false" {
+		t.Fatal("the install from git clone --depth 1 still lacks its history")
 	}
 	m.updates.last = c
 	v := m.updateView()
@@ -167,6 +172,94 @@ func TestCheckFindsNewVersions(t *testing.T) {
 	t.Setenv("OPENRDS_SOURCE_DIR", "")
 	if c := m.checkUpdates(context.Background()); !strings.Contains(c.Reason, "standard install") {
 		t.Fatalf("no checkout: %q", c.Reason)
+	}
+}
+
+func TestReleaseTags(t *testing.T) {
+	for tag, ok := range map[string]bool{"v0.1.0": true, "v12.0.3": true, "v1.2": false, "1.2.3": false, "v01.2.3": false,
+		"v1.2.3-rc.1": false, "v1.2.3.4": false, "v1.-2.3": false} {
+		if _, got := releaseNumbers(tag); got != ok {
+			t.Errorf("%s: %v", tag, got)
+		}
+	}
+	refs := "v0.9.0\x1faaa\x1f\nv0.10.0\x1fbbb\x1fccc\nv0.10.0-rc.1\x1fddd\x1f\nversions\x1feee\x1f\n"
+	list := releasesOn(func(...string) (string, error) { return refs, nil }, "@{upstream}")
+	if !slices.Equal(list, []releaseTag{{"v0.10.0", "ccc"}, {"v0.9.0", "aaa"}}) {
+		t.Fatalf("releases %+v", list)
+	}
+	origin := func(url string) func(...string) (string, error) {
+		return func(...string) (string, error) { return url, nil }
+	}
+	if got := releaseNotesURL(origin("https://github.com/kerjakuyco/openrds.git"), "v0.2.0"); got != "https://github.com/kerjakuyco/openrds/releases/tag/v0.2.0" {
+		t.Fatalf("notes %q", got)
+	}
+	if got := releaseNotesURL(origin("git@example.com:team/openrds.git"), "v0.2.0"); got != "" {
+		t.Fatalf("notes elsewhere %q", got)
+	}
+	defer func(r, v string) { revision, release = r, v }(revision, release)
+	revision, release = "1a2b3c4d5e6f", "v0.2.0"
+	if versionText() != "v0.2.0 (1a2b3c4)" {
+		t.Fatal(versionText())
+	}
+	release = ""
+	if versionText() != "1a2b3c4d5e6f" {
+		t.Fatal(versionText())
+	}
+}
+
+func TestCheckFollowsReleases(t *testing.T) {
+	remote, install, git := updateRepos(t)
+	first, second, third := git(install, "rev-parse", "HEAD"), git(remote, "rev-parse", "main~1"), git(remote, "rev-parse", "main")
+	withRevision(t, first)
+	t.Setenv("OPENRDS_SOURCE_DIR", install)
+	var m *manager
+	m = testManager(t, func(_ context.Context, _ []string, _ io.Reader, out io.Writer, args ...string) error {
+		if len(args) == 3 && args[0] == "container" && args[1] == "inspect" {
+			io.WriteString(out, consoleInspect(install, m.dir))
+			return nil
+		}
+		return errors.New("unexpected docker " + strings.Join(args, " "))
+	})
+
+	// Stable is the default; with no release yet, there is nothing to update to.
+	c := m.checkUpdates(context.Background())
+	if c.Channel != "stable" || c.Behind != 0 || c.Latest != nil || !strings.Contains(c.Note, "No release") || c.Reason != "" || c.Error != "" {
+		t.Fatalf("no release: %+v", c)
+	}
+
+	// v0.2.0 is the newest release: v0.10.0-rc.1 isn't a release, and v1.0.0 isn't on the branch.
+	git(remote, "tag", "v0.1.0", first)
+	git(remote, "tag", "--annotate", "--message", "OpenRDS v0.2.0", "v0.2.0", second)
+	git(remote, "tag", "v0.10.0-rc.1", third)
+	git(remote, "tag", "v1.0.0", git(remote, "commit-tree", "main^{tree}", "-p", "main", "-m", "elsewhere"))
+	c = m.checkUpdates(context.Background())
+	if c.Behind != 1 || c.Latest == nil || c.Latest.Revision != second || c.Latest.Name != "v0.2.0" || c.Current.Name != "v0.1.0" ||
+		len(c.Changes) != 1 || c.Changes[0].Name != "v0.2.0" || c.Note != "" || c.Reason != "" {
+		t.Fatalf("stable: %+v current %+v latest %+v", c, c.Current, c.Latest)
+	}
+	m.updates.last = c
+	if v := m.updateView(); !v.Available || v.Version.Name != "v0.1.0" || v.Channel != "stable" || v.Latest.Name != "v0.2.0" {
+		t.Fatalf("view %+v", v)
+	}
+	if s := m.updateSummary(); s == nil || s.Version != "v0.2.0" || s.Behind != 1 {
+		t.Fatalf("summary %+v", s)
+	}
+
+	// Main offers every commit; the release among them keeps its name.
+	git(install, "config", "openrds.channel", "main")
+	c = m.checkUpdates(context.Background())
+	if c.Behind != 2 || c.Latest.Revision != third || !strings.HasPrefix(c.Latest.Name, "v0.2.0-1-g") ||
+		c.Changes[0].Name != "" || c.Changes[1].Name != "v0.2.0" || c.Note != "" {
+		t.Fatalf("main: %+v latest %+v", c, c.Latest)
+	}
+
+	// Back on stable from a commit after the newest release: never back to an older version.
+	git(install, "config", "openrds.channel", "stable")
+	git(install, "merge", "--ff-only", "--quiet", "origin/main")
+	withRevision(t, third)
+	c = m.checkUpdates(context.Background())
+	if c.Behind != 0 || c.Latest.Name != "v0.2.0" || !strings.HasPrefix(c.Current.Name, "v0.2.0-1-g") || !strings.Contains(c.Note, "newer than v0.2.0") {
+		t.Fatalf("ahead: %+v current %+v", c, c.Current)
 	}
 }
 
@@ -212,12 +305,13 @@ func testUpdater(t *testing.T, install, from, to string, calls *updateCalls) *up
 
 func TestUpdaterMovesForwardBuildsAndRestarts(t *testing.T) {
 	remote, install, git := updateRepos(t)
-	from, to := git(install, "rev-parse", "HEAD"), git(remote, "rev-parse", "main")
+	from, to := git(install, "rev-parse", "HEAD"), git(remote, "rev-parse", "main~1")
+	git(remote, "tag", "v0.2.0", to)
 	calls := &updateCalls{}
 	u := testUpdater(t, install, from, to, calls)
 	u.execute(context.Background())
-	if u.run.State != "done" || u.run.Error != "" || git(install, "rev-parse", "HEAD") != to {
-		t.Fatalf("state %s, error %q, log:\n%s", u.run.State, u.run.Error, u.log.data)
+	if u.run.State != "done" || u.run.Error != "" || git(install, "rev-parse", "HEAD") != to || u.run.ToName != "v0.2.0" {
+		t.Fatalf("state %s, error %q, name %q, log:\n%s", u.run.State, u.run.Error, u.run.ToName, u.log.data)
 	}
 	project := "compose --project-name openrds --project-directory " + install + " --file " + install + "/compose.yaml "
 	want := []string{
@@ -233,7 +327,8 @@ func TestUpdaterMovesForwardBuildsAndRestarts(t *testing.T) {
 	if !slices.Equal(calls.list, want) {
 		t.Fatalf("calls:\n%s", strings.Join(calls.list, "\n"))
 	}
-	if env := calls.env["build"]; !slices.Contains(env, "OPENRDS_REVISION="+to) || !slices.Contains(env, "OPENRDS_PORT=18080") {
+	if env := calls.env["build"]; !slices.Contains(env, "OPENRDS_REVISION="+to) || !slices.Contains(env, "OPENRDS_VERSION=v0.2.0") ||
+		!slices.Contains(env, "OPENRDS_PORT=18080") {
 		t.Fatalf("build env %v", env)
 	}
 	var saved updateRun
@@ -389,5 +484,41 @@ func TestUpdateFromTheAPI(t *testing.T) {
 	m.settleRun(context.Background())
 	if run := m.loadRun(); run.State != "failed" || run.Error != "The update stopped before it finished." {
 		t.Fatalf("vanished: %+v", run)
+	}
+}
+
+func TestUpdateChannelFromTheAPI(t *testing.T) {
+	_, install, git := updateRepos(t)
+	t.Setenv("OPENRDS_SOURCE_DIR", install)
+	m := testManager(t, func(context.Context, []string, io.Reader, io.Writer, ...string) error {
+		return errors.New("no docker here")
+	})
+	a := testAuth(t, m, "test-token")
+	ws := &workspace{m: m, a: a, h: handler(m, a), clock: time.Now()}
+	ws.person(t, "ada", "admin")
+	ws.person(t, "olga", "operator")
+	admin, operator := ws.signIn(t, "ada"), ws.signIn(t, "olga")
+
+	if code, _ := operator.do("PUT", "/api/update/channel", `{"channel":"main"}`); code != 403 {
+		t.Fatalf("operator: %d", code)
+	}
+	if code, body := admin.do("PUT", "/api/update/channel", `{"channel":"nightly"}`); code != 400 || !strings.Contains(body, "stable or main") {
+		t.Fatalf("unknown channel: %d %s", code, body)
+	}
+	code, body := admin.do("PUT", "/api/update/channel", `{"channel":"main"}`)
+	if code != 200 || !strings.Contains(body, `"channel":"main"`) || !strings.Contains(body, `"behind":2`) || git(install, "config", "openrds.channel") != "main" {
+		t.Fatalf("main: %d %s", code, body)
+	}
+	p := m.audit.query(auditQuery{page: page{limit: 10}})
+	if len(p.Items) == 0 || p.Items[0].Action != "Change update channel" || p.Items[0].Detail != "stable → main" || p.Items[0].Result != "success" {
+		t.Fatalf("audit: %+v", p.Items[:min(2, len(p.Items))])
+	}
+	if code, body := admin.do("PUT", "/api/update/channel", `{"channel":"stable"}`); code != 200 || !strings.Contains(body, `"channel":"stable"`) ||
+		!strings.Contains(body, "No release") {
+		t.Fatalf("stable: %d %s", code, body)
+	}
+	t.Setenv("OPENRDS_SOURCE_DIR", "")
+	if code, body := admin.do("PUT", "/api/update/channel", `{"channel":"main"}`); code != 409 || !strings.Contains(body, "standard install") {
+		t.Fatalf("no checkout: %d %s", code, body)
 	}
 }

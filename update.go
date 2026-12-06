@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,9 +24,12 @@ import (
 
 // Updates from the dashboard.
 //
-// The install is a git checkout that Docker Compose builds (install.sh), and
-// the console follows the branch that checkout tracks: each new commit there
-// is a new version. A check fetches the branch. Updating restarts the
+// The install is a git checkout that Docker Compose builds (install.sh). It
+// follows one of two channels. On stable, the default, a version is a release:
+// a tag named vX.Y.Z on the branch the checkout tracks, and the console offers
+// the newest one. On main it offers every new commit on that branch. The
+// channel is kept in the checkout's git config (openrds.channel), where the
+// installer reads it too. An update only moves forward. Updating restarts the
 // console's own container, which would end the process doing it, so the
 // console starts a short-lived container from its own image instead. That
 // runs `openrds update-run`: it moves the checkout forward, builds the images,
@@ -33,9 +37,27 @@ import (
 // new one doesn't become healthy. Both read the run's progress from a file in
 // the data volume.
 
-// The commit this binary was built from, which install.sh passes to the image
-// build: go build -ldflags "-X main.revision=<commit>".
-var revision string
+// The commit this binary was built from, and its version's name, which
+// install.sh passes to the image build: go build -ldflags "-X main.revision=<commit>
+// -X main.release=<name>". The name is the release, such as v0.2.0, or between
+// releases git describe's name for the commit, such as v0.2.0-3-g1a2b3c4.
+var revision, release string
+
+// What `openrds version` prints: v0.2.0 (1a2b3c4).
+func versionText() string {
+	switch {
+	case release != "" && revision != "":
+		return release + " (" + shortRevision(revision) + ")"
+	case release != "":
+		return release
+	}
+	return cmp.Or(revision, "unknown: built without OPENRDS_REVISION")
+}
+
+const (
+	channelStable = "stable" // releases
+	channelMain   = "main"   // every commit on the branch
+)
 
 const (
 	defaultUpdateEvery = 6 * time.Hour
@@ -68,9 +90,13 @@ func updateInterval() time.Duration {
 type commitInfo struct {
 	Revision string    `json:"revision"`
 	Short    string    `json:"short"`
+	Name     string    `json:"name,omitempty"` // the version's name: v0.2.0, or v0.2.0-3-g1a2b3c4 between releases
 	Time     time.Time `json:"time,omitzero"`
 	Subject  string    `json:"subject,omitempty"`
 }
+
+// The name a person reads for a version: v0.2.0, else its short commit.
+func (c commitInfo) label() string { return cmp.Or(c.Name, c.Short) }
 
 // Commits as git log prints them with commitFormat.
 func parseCommits(text string) []commitInfo {
@@ -125,14 +151,111 @@ func gitError(err error) string {
 	return strings.TrimPrefix(strings.TrimPrefix(line, "fatal: "), "error: ")
 }
 
+// Fetch the branch and the release tags. A checkout an older installer made
+// with --depth 1 gets the rest of its history, without the files of old
+// commits, so git can tell which releases come before it.
+func fetchUpdates(git func(...string) (string, error)) error {
+	args := []string{"fetch", "--quiet", "--tags", "--force"}
+	if out, err := git("rev-parse", "--is-shallow-repository"); err == nil && out == "true" {
+		args = append(args, "--unshallow", "--filter=blob:none")
+	}
+	_, err := git(args...)
+	return err
+}
+
+// A release's numbers from its tag: v1.2.3 is 1, 2, 3. Other tags, such as
+// v1.2.3-rc.1, aren't releases.
+func releaseNumbers(tag string) ([3]int, bool) {
+	var n [3]int
+	parts := strings.Split(strings.TrimPrefix(tag, "v"), ".")
+	if !strings.HasPrefix(tag, "v") || len(parts) != 3 {
+		return n, false
+	}
+	for i, p := range parts {
+		v, err := strconv.Atoi(p)
+		if err != nil || v < 0 || p != strconv.Itoa(v) {
+			return n, false
+		}
+		n[i] = v
+	}
+	return n, true
+}
+
+type releaseTag struct {
+	Name   string
+	Commit string
+}
+
+// The releases on a branch, newest first.
+func releasesOn(git func(...string) (string, error), branch string) []releaseTag {
+	out, err := git("for-each-ref", "--merged", branch, "--format=%(refname:lstrip=2)%1f%(objectname)%1f%(*objectname)", "refs/tags/v*")
+	if err != nil {
+		return nil
+	}
+	var list []releaseTag
+	for line := range strings.Lines(out) {
+		f := strings.Split(strings.TrimSpace(line), "\x1f")
+		if len(f) != 3 {
+			continue
+		}
+		if _, ok := releaseNumbers(f[0]); ok {
+			list = append(list, releaseTag{Name: f[0], Commit: cmp.Or(f[2], f[1])}) // an annotated tag points at its commit
+		}
+	}
+	slices.SortFunc(list, func(a, b releaseTag) int {
+		x, _ := releaseNumbers(a.Name)
+		y, _ := releaseNumbers(b.Name)
+		return -slices.Compare(x[:], y[:])
+	})
+	return list
+}
+
+// A commit's version name: its release, or the newest release before it with
+// how far it is past it, as git describe names it.
+func describeCommit(git func(...string) (string, error), rev string) string {
+	out, _ := git("describe", "--tags", "--match", "v[0-9]*", "--exclude", "v*-*", rev)
+	return out
+}
+
+// Why a source folder can't update itself, or "".
+func checkoutReason(dir string) string {
+	if dir == "" {
+		return "Updates from the dashboard need the standard install, which runs OpenRDS with Docker Compose."
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		return "This copy of OpenRDS was downloaded without git, so it can’t update itself. Install git on the server, then run the install command again."
+	}
+	return ""
+}
+
+// The channel a checkout follows.
+func updateChannel(ctx context.Context, dir string) string {
+	if out, _ := gitText(ctx, dir, "config", "--get", "openrds.channel"); out == channelMain {
+		return channelMain
+	}
+	return channelStable
+}
+
+// Where people read about a release, for a checkout of a GitHub repository.
+func releaseNotesURL(git func(...string) (string, error), tag string) string {
+	origin, err := git("remote", "get-url", "origin")
+	if err != nil || tag == "" || !strings.HasPrefix(origin, "https://github.com/") {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(origin, "/"), ".git") + "/releases/tag/" + tag
+}
+
 // ---------- checking
 
 type updateCheck struct {
-	Current   *commitInfo // the running version, as git knows it
-	Latest    *commitInfo // the newest commit on the branch
-	Behind    int
+	Current   *commitInfo  // the running version, as git knows it
+	Latest    *commitInfo  // the newest version on the channel: the newest release, or the newest commit on the branch
+	Behind    int          // commits from Current to Latest, when Latest is newer
 	Changes   []commitInfo // newest first, at most updateListLimit
 	Branch    string
+	Channel   string
+	NotesURL  string // the newest release's notes
+	Note      string // why there is nothing to update to on stable, when it isn't plain
 	CheckedAt time.Time
 	Error     string // the check itself failed, such as without a network
 	Reason    string // why this install can't update from the dashboard
@@ -158,25 +281,28 @@ func (m *manager) setUpdating(on bool) {
 }
 
 func (m *manager) checkUpdates(ctx context.Context) updateCheck {
-	c := updateCheck{CheckedAt: time.Now().UTC()}
+	c := updateCheck{CheckedAt: time.Now().UTC(), Channel: channelStable}
 	dir := os.Getenv("OPENRDS_SOURCE_DIR")
-	if dir == "" {
-		c.Reason = "Updates from the dashboard need the standard install, which runs OpenRDS with Docker Compose."
-		return c
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-		c.Reason = "This copy of OpenRDS was downloaded without git, so it can’t update itself. Install git on the server, then run the install command again."
+	if c.Reason = checkoutReason(dir); c.Reason != "" {
 		return c
 	}
 	git := func(args ...string) (string, error) { return gitText(ctx, dir, args...) }
+	c.Channel = updateChannel(ctx, dir)
 	branch, err := git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
 	if err != nil {
 		c.Reason = "The OpenRDS folder on the server doesn’t follow a branch, so it can’t update itself."
 		return c
 	}
 	c.Branch = branch
-	if _, err := git("fetch", "--quiet", "--no-tags"); err != nil {
+	if err := fetchUpdates(git); err != nil {
 		c.Error = "Couldn’t reach the OpenRDS repository: " + gitError(err)
+	}
+	commit := func(rev string) *commitInfo {
+		out, err := git("log", "-1", commitFormat, rev)
+		if list := parseCommits(out); err == nil && len(list) == 1 {
+			return &list[0]
+		}
+		return nil
 	}
 	base := "HEAD"
 	if revision != "" {
@@ -184,23 +310,46 @@ func (m *manager) checkUpdates(ctx context.Context) updateCheck {
 			base = revision
 		}
 	}
-	if out, err := git("log", "-1", commitFormat, base); err == nil {
-		if list := parseCommits(out); len(list) == 1 {
-			c.Current = &list[0]
+	if c.Current = commit(base); c.Current != nil {
+		c.Current.Name = describeCommit(git, base)
+	}
+	releases := releasesOn(git, "@{upstream}")
+	names := map[string]string{}
+	for _, r := range slices.Backward(releases) { // a commit with two releases goes by the newer
+		names[r.Commit] = r.Name
+	}
+	target := "@{upstream}"
+	if c.Channel == channelStable {
+		target = ""
+		if len(releases) > 0 {
+			target = releases[0].Commit
+			c.NotesURL = releaseNotesURL(git, releases[0].Name)
 		}
 	}
-	if out, err := git("log", "-1", commitFormat, "@{upstream}"); err == nil {
-		if list := parseCommits(out); len(list) == 1 {
-			c.Latest = &list[0]
+	if target != "" {
+		if c.Latest = commit(target); c.Latest != nil {
+			c.Latest.Name = cmp.Or(names[c.Latest.Revision], describeCommit(git, target))
 		}
-	}
-	if out, err := git("rev-list", "--count", base+"..@{upstream}"); err == nil {
-		c.Behind, _ = strconv.Atoi(out)
+		if _, err := git("merge-base", "--is-ancestor", base, target); err == nil { // never back to an older release
+			if out, err := git("rev-list", "--count", base+".."+target); err == nil {
+				c.Behind, _ = strconv.Atoi(out)
+			}
+		}
 	}
 	if c.Behind > 0 {
-		if out, err := git("log", commitFormat, "-n", strconv.Itoa(updateListLimit), base+"..@{upstream}"); err == nil {
+		if out, err := git("log", commitFormat, "-n", strconv.Itoa(updateListLimit), base+".."+target); err == nil {
 			c.Changes = parseCommits(out)
+			for i := range c.Changes {
+				c.Changes[i].Name = names[c.Changes[i].Revision]
+			}
 		}
+	}
+	switch {
+	case c.Channel != channelStable || c.Behind > 0 || c.Current == nil:
+	case len(releases) == 0:
+		c.Note = "No release of OpenRDS has come out yet. To follow every change instead, switch to the main channel."
+	case c.Latest != nil && c.Current.Revision != c.Latest.Revision:
+		c.Note = "This version is newer than " + releases[0].Name + ", the newest release. OpenRDS updates again from the next release."
 	}
 	switch out, err := git("status", "--porcelain", "--untracked-files=no"); {
 	case err != nil:
@@ -220,14 +369,14 @@ func (m *manager) checkUpdates(ctx context.Context) updateCheck {
 	return c
 }
 
-// Check now, unless a check just finished.
-func (m *manager) refreshUpdates(ctx context.Context) {
+// Check now, unless a check just finished and nothing it read changed since.
+func (m *manager) refreshUpdates(ctx context.Context, force bool) {
 	m.updates.checkMu.Lock()
 	defer m.updates.checkMu.Unlock()
 	m.updates.mu.Lock()
 	fresh := time.Since(m.updates.last.CheckedAt) < 10*time.Second
 	m.updates.mu.Unlock()
-	if fresh {
+	if fresh && !force {
 		return
 	}
 	// A check that a closed page started still finishes; git calls have their own limits.
@@ -348,6 +497,8 @@ type updateRun struct {
 	Step       string     `json:"step"`  // download, build, restart or rollback
 	From       string     `json:"from"`
 	To         string     `json:"to"`
+	FromName   string     `json:"fromName,omitempty"` // the versions' names, such as v0.2.0
+	ToName     string     `json:"toName,omitempty"`
 	Started    time.Time  `json:"startedAt"`
 	Finished   time.Time  `json:"finishedAt,omitzero"`
 	Error      string     `json:"error,omitempty"`
@@ -404,13 +555,13 @@ func (m *manager) startUpdate(ctx context.Context, want string) error {
 	}
 	m.mu.Unlock()
 	m.setUpdating(true)
-	from := revision
-	if from == "" && c.Current != nil {
-		from = c.Current.Revision
+	current := commitInfo{Revision: revision, Short: shortRevision(revision), Name: release}
+	if c.Current != nil && (revision == "" || c.Current.Revision == revision) {
+		current = *c.Current
 	}
-	noteAudit(ctx, "OpenRDS", shortRevision(from)+" → "+c.Latest.Short)
-	run := updateRun{ID: randomHex(8), State: "running", Step: "download", From: from, To: c.Latest.Revision,
-		Started: time.Now().UTC(), By: auditFrom(ctx, "", "", "", ""), Plan: *c.Plan}
+	noteAudit(ctx, "OpenRDS", current.label()+" → "+c.Latest.label())
+	run := updateRun{ID: randomHex(8), State: "running", Step: "download", From: current.Revision, To: c.Latest.Revision,
+		FromName: current.Name, ToName: c.Latest.Name, Started: time.Now().UTC(), By: auditFrom(ctx, "", "", "", ""), Plan: *c.Plan}
 	err := os.MkdirAll(filepath.Dir(m.runPath()), 0700)
 	if err == nil {
 		err = writeJSON(m.runPath(), run)
@@ -475,7 +626,7 @@ func (m *manager) settleRun(ctx context.Context) bool {
 	e.At, e.Prev, e.Status, e.Request = time.Time{}, "", 0, ""
 	e.Action, e.Target = "Finish OpenRDS update", "OpenRDS"
 	if run.State == "done" {
-		e.Result, e.Detail = "success", "Now on "+shortRevision(run.To)+"."
+		e.Result, e.Detail = "success", "Now on "+cmp.Or(run.ToName, shortRevision(run.To))+"."
 	} else {
 		e.Result, e.Detail = "failure", run.Error
 	}
@@ -503,7 +654,7 @@ func (m *manager) watchUpdates(ctx context.Context) {
 		unchecked := m.updates.last.CheckedAt.IsZero()
 		m.updates.mu.Unlock()
 		if every > 0 && (unchecked || !time.Now().Before(next)) {
-			m.refreshUpdates(ctx)
+			m.refreshUpdates(ctx, false)
 			next = time.Now().Add(every)
 		}
 		select {
@@ -521,6 +672,8 @@ type updateRunView struct {
 	Step       string    `json:"step"`
 	From       string    `json:"from"`
 	To         string    `json:"to"`
+	FromName   string    `json:"fromName,omitempty"`
+	ToName     string    `json:"toName,omitempty"`
 	By         string    `json:"by,omitempty"`
 	Started    time.Time `json:"startedAt"`
 	Finished   time.Time `json:"finishedAt,omitzero"`
@@ -535,6 +688,9 @@ type updateView struct {
 	Behind    int            `json:"behind"`
 	Changes   []commitInfo   `json:"changes"`
 	Branch    string         `json:"branch,omitempty"`
+	Channel   string         `json:"channel"`
+	NotesURL  string         `json:"notesUrl,omitempty"`
+	Note      string         `json:"note,omitempty"`
 	CheckedAt time.Time      `json:"checkedAt,omitzero"`
 	Error     string         `json:"checkError,omitempty"`
 	Available bool           `json:"available"` // Update now works
@@ -546,16 +702,18 @@ func (m *manager) updateView() updateView {
 	m.updates.mu.Lock()
 	c := m.updates.last
 	m.updates.mu.Unlock()
-	v := updateView{Version: commitInfo{Revision: revision, Short: shortRevision(revision)}, Latest: c.Latest,
-		Behind: c.Behind, Changes: c.Changes, Branch: c.Branch, CheckedAt: c.CheckedAt, Error: c.Error, Reason: c.Reason}
+	v := updateView{Version: commitInfo{Revision: revision, Short: shortRevision(revision), Name: release}, Latest: c.Latest,
+		Behind: c.Behind, Changes: c.Changes, Branch: c.Branch, Channel: cmp.Or(c.Channel, channelStable), NotesURL: c.NotesURL,
+		Note: c.Note, CheckedAt: c.CheckedAt, Error: c.Error, Reason: c.Reason}
 	if v.Changes == nil {
 		v.Changes = []commitInfo{}
 	}
 	if c.Current != nil && (revision == "" || c.Current.Revision == revision) {
 		v.Version = *c.Current
+		v.Version.Name = cmp.Or(v.Version.Name, release)
 	}
 	if run := m.loadRun(); run != nil {
-		v.Run = &updateRunView{State: run.State, Step: run.Step, From: run.From, To: run.To, By: run.By.Actor,
+		v.Run = &updateRunView{State: run.State, Step: run.Step, From: run.From, To: run.To, FromName: run.FromName, ToName: run.ToName, By: run.By.Actor,
 			Started: run.Started, Finished: run.Finished, Error: run.Error, RolledBack: run.RolledBack, Log: run.Log}
 	}
 	v.Available = !c.CheckedAt.IsZero() && c.Reason == "" && c.Plan != nil && c.Behind > 0 && (v.Run == nil || v.Run.State != "running")
@@ -564,23 +722,54 @@ func (m *manager) updateView() updateView {
 
 // For the dashboard and the sidebar, in the host summary.
 type updateSummary struct {
-	Behind  int  `json:"behind,omitempty"`
-	Running bool `json:"running,omitempty"`
+	Behind  int    `json:"behind,omitempty"`
+	Version string `json:"version,omitempty"` // the release to update to
+	Running bool   `json:"running,omitempty"`
 }
 
 func (m *manager) updateSummary() *updateSummary {
 	m.updates.mu.Lock()
 	defer m.updates.mu.Unlock()
-	if m.updates.last.Behind == 0 && !m.updates.running {
+	c := m.updates.last
+	if c.Behind == 0 && !m.updates.running {
 		return nil
 	}
-	return &updateSummary{Behind: m.updates.last.Behind, Running: m.updates.running}
+	s := &updateSummary{Behind: c.Behind, Running: m.updates.running}
+	if c.Behind > 0 && c.Channel == channelStable && c.Latest != nil {
+		s.Version = c.Latest.Name
+	}
+	return s
+}
+
+// Switch the channel the install follows, and look again at once.
+func (m *manager) setUpdateChannel(ctx context.Context, channel string) error {
+	if channel != channelStable && channel != channelMain {
+		return fail(400, "The channel is stable or main.")
+	}
+	dir := os.Getenv("OPENRDS_SOURCE_DIR")
+	if reason := checkoutReason(dir); reason != "" {
+		return fail(409, reason)
+	}
+	m.updates.mu.Lock()
+	running := m.updates.running
+	m.updates.mu.Unlock()
+	if running {
+		return fail(409, "An update is running. Change the channel when it’s done.")
+	}
+	if was := updateChannel(ctx, dir); was != channel {
+		noteAudit(ctx, "OpenRDS", was+" → "+channel)
+	}
+	if _, err := gitText(ctx, dir, "config", "openrds.channel", channel); err != nil {
+		return fail(500, "Couldn’t save the channel: "+gitError(err))
+	}
+	m.refreshUpdates(ctx, true)
+	return nil
 }
 
 func updateRoutes(add func(string, int, endpoint), m *manager) {
 	add("GET /api/update", roleAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		if r.URL.Query().Get("check") == "1" {
-			m.refreshUpdates(r.Context())
+			m.refreshUpdates(r.Context(), false)
 		}
 		sendJSON(w, 200, m.updateView())
 		return nil
@@ -596,6 +785,19 @@ func updateRoutes(add func(string, int, endpoint), m *manager) {
 			return err
 		}
 		sendJSON(w, 202, m.updateView())
+		return nil
+	})
+	add("PUT /api/update/channel", roleAdmin, func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Channel string `json:"channel"`
+		}
+		if err := decode(w, r, &req); err != nil {
+			return err
+		}
+		if err := m.setUpdateChannel(r.Context(), req.Channel); err != nil {
+			return err
+		}
+		sendJSON(w, 200, m.updateView())
 		return nil
 	})
 }
@@ -691,7 +893,7 @@ func (u *updater) update(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("Couldn’t read the OpenRDS folder on the server: %s", gitError(err))
 	}
-	if _, err := git("fetch", "--quiet", "--no-tags"); err != nil {
+	if err := fetchUpdates(git); err != nil {
 		return fmt.Errorf("Couldn’t download the new version: %s", gitError(err))
 	}
 	if _, err := git("merge-base", "--is-ancestor", u.run.To, "@{upstream}"); err != nil {
@@ -701,11 +903,12 @@ func (u *updater) update(ctx context.Context) error {
 		return fmt.Errorf("Couldn’t move the OpenRDS folder forward: %s", gitError(err))
 	}
 	if now, err := git("rev-parse", "HEAD"); err == nil {
+		name := describeCommit(func(args ...string) (string, error) { return gitText(ctx, p.Dir, args...) }, now)
 		u.mu.Lock()
-		u.run.To = now
+		u.run.To, u.run.ToName = now, name
 		u.mu.Unlock()
 	}
-	stay := shortRevision(cmp.Or(u.run.From, head))
+	stay := cmp.Or(u.run.FromName, shortRevision(cmp.Or(u.run.From, head)))
 	back := func() { // the folder and the images as they were
 		git("reset", "--hard", "--quiet", head)
 		u.restoreImages(ctx)
@@ -744,7 +947,7 @@ func (u *updater) compose(ctx context.Context, args ...string) error {
 		full = append(full, "--file", f)
 	}
 	u.mu.Lock()
-	vars := append([]string{"OPENRDS_REVISION=" + u.run.To, "BUILDKIT_PROGRESS=plain"}, p.Env...)
+	vars := append([]string{"OPENRDS_REVISION=" + u.run.To, "OPENRDS_VERSION=" + u.run.ToName, "BUILDKIT_PROGRESS=plain"}, p.Env...)
 	u.mu.Unlock()
 	fmt.Fprintf(u, "$ docker compose %s\n", strings.Join(args, " "))
 	err := u.docker(ctx, vars, u, append(full, args...)...)

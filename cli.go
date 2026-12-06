@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,7 +113,7 @@ func command(args []string, out, errOut io.Writer) int {
 	case "update-run": // started by the console for an update from the dashboard
 		return runUpdate(errOut)
 	case "version":
-		fmt.Fprintln(out, cmp.Or(revision, "unknown: built without OPENRDS_REVISION"))
+		fmt.Fprintln(out, versionText())
 		return 0
 	case "help", "-h", "--help":
 		fmt.Fprint(out, helpText)

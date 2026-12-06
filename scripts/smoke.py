@@ -1231,16 +1231,22 @@ def exercise_scope():
 
 
 def exercise_updates():
-    # The console knows the commit it was built from and looks for newer ones;
-    # a smoke test never starts an update.
+    # The console knows the commit it was built from, and its version's name,
+    # and looks for newer ones; a smoke test never starts an update.
     expected = cli("git", "rev-parse", "HEAD")
+    try:  # a checkout without release tags, such as CI's, has no name
+        name = subprocess.check_output(["git", "describe", "--tags", "--match", "v[0-9]*", "--exclude", "v*-*", "HEAD"],
+                                       text=True, stderr=subprocess.DEVNULL).strip()
+    except subprocess.CalledProcessError:
+        name = ""
     assert api("update")["version"]["revision"] == expected
-    assert cli("docker", "compose", "exec", "-T", "openrds", "openrds", "version") == expected
+    assert cli("docker", "compose", "exec", "-T", "openrds", "openrds", "version") == (f"{name} ({expected[:7]})" if name else expected)
     view = api("update?check=1")
-    assert view["checkedAt"] and view["version"]["revision"] == expected, view
+    assert view["checkedAt"] and view["version"]["revision"] == expected and view["channel"] in ("stable", "main"), view
+    assert view["version"].get("name", "") == name or view.get("reason"), view
     # Local changes, a checkout without a branch (as in CI) or no network only explain why.
     assert view["available"] == (not view.get("reason") and view["behind"] > 0), view
-    print("updates: on", view["version"]["short"], "| behind", view["behind"], "|",
+    print("updates: on", view["version"].get("name") or view["version"]["short"], "|", view["channel"], "| behind", view["behind"], "|",
           view.get("reason") or view.get("checkError") or "ready", flush=True)
 
 

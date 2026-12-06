@@ -165,3 +165,6 @@ __pycache__/
 
 # The console address install.sh chose (see install.sh)
 compose.override.yaml
+
+# The release a download without git came from (install.sh)
+/.version

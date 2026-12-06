@@ -2,9 +2,11 @@ FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod *.go ./
 COPY web ./web
-# The commit being built, which the console compares with newer ones. install.sh sets it.
+# The commit being built, which the console compares with newer ones, and its
+# version's name, such as v0.2.0. install.sh sets both.
 ARG OPENRDS_REVISION=""
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.revision=${OPENRDS_REVISION}" -o /out/openrds .
+ARG OPENRDS_VERSION=""
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.revision=${OPENRDS_REVISION} -X main.release=${OPENRDS_VERSION}" -o /out/openrds .
 
 FROM alpine:3.22 AS disk-helper
 # The label lets an update clear away old builds nothing uses.
