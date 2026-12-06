@@ -670,21 +670,42 @@ pre.logs { max-height: 440px; overflow: auto; white-space: pre; overflow-wrap: n
 /* ---------- getting started */
 .dash-start { margin-bottom: 18px }
 .start-card { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)) }
-.progress-row { display: flex; align-items: center; gap: 12px }
 .progress { position: relative; flex: 1; height: 8px; border-radius: 99px; background: var(--accent-soft); overflow: hidden }
 .progress-fill { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--meter-ok) }
-.checklist { display: grid; gap: 2px }
-.checklist li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line) }
-.checklist li:first-child { border-top: 0 }
-.checklist li p { font-size: 13px; margin-top: 2px }
+/* Getting started: progress, the next step with its button, then the rest */
+.start-page { max-width: 880px }
+.start-panel { overflow: hidden }
+.start-progress { display: flex; align-items: center; gap: 16px; padding: 16px 20px; border-bottom: 1px solid var(--line) }
+.start-count { flex: none; color: var(--muted); font-size: 13px }
+.start-count strong { color: var(--ink); font-size: 15px }
+.start-next { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 22px 20px; background: var(--accent-soft); border-bottom: 1px solid var(--line) }
+.start-next h2 { font-size: 18px; letter-spacing: -.01em }
+.start-next .muted { margin-top: 2px }
+.start-next .kicker { color: var(--accent-ink) }
+.start-icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; color: var(--accent-ink); background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line)) }
+.start-icon .icon { width: 20px; height: 20px }
+.start-next.done .start-icon { color: var(--on-accent); background: var(--accent); border-color: var(--accent) }
+.start-steps { display: grid }
+.start-steps li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 20px; border-top: 1px solid var(--line) }
+.start-steps li:first-child { border-top: 0 }
+.start-steps li p { font-size: 13px; margin-top: 1px }
+.start-steps li.done strong { color: var(--muted); font-weight: 550 }
+.start-done { font-size: 12px; font-weight: 650; color: var(--good) }
 .check-mark { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 750; color: var(--muted); border: 1px solid var(--line-strong) }
-.checklist li.done .check-mark { color: var(--on-accent); background: var(--accent); border-color: var(--accent) }
-.checklist li.done strong { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line-strong) }
-.checklist.compact li { padding: 8px 0 }
-.concepts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px }
-.concept { display: flex; gap: 12px; align-items: flex-start }
-.concept .empty-icon { width: 36px; height: 36px; margin: 0; flex-shrink: 0 }
-.concept p { font-size: 13px; margin-top: 2px }
+.check-mark .icon { width: 14px; height: 14px }
+.done > .check-mark { color: var(--on-accent); background: var(--accent); border-color: var(--accent) }
+.start-facts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px }
+.start-facts li { display: flex; gap: 12px; align-items: flex-start }
+.start-facts p { font-size: 13px; margin-top: 2px }
+.fact-icon { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--line) }
+.fact-icon .icon { width: 16px; height: 16px }
+@media (max-width: 640px) {
+  .start-next { grid-template-columns: auto minmax(0, 1fr); padding: 18px 16px }
+  .start-next > .btn { grid-column: 1 / -1; justify-content: center }
+  .start-steps li { padding: 12px 16px }
+  .start-facts { grid-template-columns: minmax(0, 1fr) }
+  .start-progress { padding: 14px 16px }
+}
 
 /* ---------- users */
 .matrix th[scope="row"] { font-weight: 550; color: var(--ink); white-space: normal; background: transparent; font-size: 13px }
@@ -1431,6 +1452,38 @@ dialog.modal.confirm-dialog { width: min(440px, calc(100% - 24px)) }
   .settings-label { display: none }
   .settings-nav a { flex: none; min-height: 34px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface) }
   .settings-nav a[aria-current="page"] { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); background: var(--accent-soft) }
+}
+
+/* ---------- settings rows: name and hint on the left, the control on the right */
+.setting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 300px); gap: 8px 28px; align-items: center; padding: 14px 20px; border-top: 1px solid var(--line) }
+.settings-rows { border-top: 1px solid var(--line) }
+.settings-rows > .setting:first-child { border-top: 0 }
+.setting.inline { grid-template-columns: minmax(0, 1fr) auto }
+.setting.wide { grid-template-columns: minmax(0, 1fr); align-items: start }
+.setting-title { display: flex; align-items: center; gap: 6px; min-width: 0 }
+.setting-name { font-weight: 600; color: var(--ink) }
+.setting-hint { margin-top: 2px; font-size: 12.5px; line-height: 1.45; color: var(--muted); max-width: 56ch }
+.setting-control { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0 }
+.setting-control > select, .setting-control > input:not(.switch) { width: 100% }
+.setting.wide .setting-control { display: grid; justify-content: stretch }
+.setting-value { color: var(--ink-2); font-weight: 550; text-align: right; overflow-wrap: anywhere }
+.setting-group { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 10px }
+.warn-text { color: var(--warn); font-weight: 600 }
+.setting-value.muted { color: var(--muted); font-weight: 500 }
+.setting .status { white-space: nowrap }
+.save-bar { position: sticky; bottom: 16px; z-index: 20; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-top: 16px; padding: 10px 10px 10px 18px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-pop); animation: rise .18s ease-out }
+.save-bar[hidden] { display: none }
+.save-bar-text { display: flex; align-items: center; gap: 10px; font-weight: 600 }
+.save-bar .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn) }
+.save-bar-actions { display: flex; gap: 8px; margin-left: auto }
+.settings-form { display: grid; gap: 16px }
+.settings-form > .panel + .panel { margin-top: 0 }
+@container (max-width: 640px) {
+  .setting:not(.inline) { grid-template-columns: minmax(0, 1fr) }
+  .setting:not(.inline) .setting-control { justify-content: flex-start }
+  .setting:not(.inline) .setting-value { text-align: left }
+  .setting:not(.inline) .setting-group { justify-content: flex-start }
+  .setting { padding: 14px 16px }
 }
 
 /* ---------- metric alarms */

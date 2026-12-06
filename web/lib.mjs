@@ -335,7 +335,7 @@ export function keyValues(pairs, cls = "") {
 
 // Tables, empty states and .flush slots run edge to edge; everything else
 // is grouped into padded .panel-body blocks.
-const FLUSH = ".table-wrap, .empty, .flush, .recs, .timeline, .all-good";
+const FLUSH = ".table-wrap, .empty, .flush, .recs, .timeline, .all-good, .settings-rows";
 export function panel(title, { actions = [], counter = null, description = "", id = null, cls = "" } = {}, ...body) {
   const section = h("section", { class: `panel ${cls}`.trim(), id },
     h("header", { class: "panel-head" },

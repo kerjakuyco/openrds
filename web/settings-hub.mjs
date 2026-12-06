@@ -39,7 +39,8 @@ export function inSettings(key, view) {
     const n = behind();
     updates.hidden = !n;
     updates.textContent = n ? String(n) : "";
-    updates.title = n ? `A new version: ${plural(n, "change")} since yours` : "";
+    const name = state.host?.update?.version;
+    updates.title = n ? `${name ? `OpenRDS ${name} is out` : "A new version"}: ${plural(n, "change")} since yours` : "";
   };
   showUpdates();
   return {

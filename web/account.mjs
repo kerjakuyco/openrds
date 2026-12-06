@@ -1,7 +1,8 @@
 // The signed-in person's own account.
-import { h, icon, api, panel, keyValues, alertBox, setAlert, toast, avatar, ROLES, nextId, modal, dataTable, empty, chip, ago, when, btn } from "./lib.mjs";
+import { h, icon, api, panel, alertBox, setAlert, toast, avatar, ROLES, nextId, modal, empty, emptyLine, ago, when, btn } from "./lib.mjs";
 import { state, subscribe } from "./store.mjs";
-import { twoFactorPanel } from "./twofactor.mjs";
+import { twoFactorRow } from "./twofactor.mjs";
+import { row, rows, value, saveBar } from "./settings-kit.mjs";
 import { tokensPanel } from "./tokens.mjs";
 import { scoped, scopeText } from "./scope.mjs";
 
@@ -37,7 +38,7 @@ export function formPanel(title, description, fields, submitLabel, run) {
 // Signed-in browsers, with a way to end each. The user page shows someone
 // else's: path and end name the API calls.
 export function sessionsPanel({ path, end, others = false, who = "" }) {
-  const list = h("div", { class: "flush" }, empty("clock", "Loading…", ""));
+  let list = h("div", { class: "flush" }, emptyLine("clock", "Loading…", ""));
   const actions = others ? [btn([icon("exit"), "Sign out other sessions"], () => modal({
     title: "Sign out everywhere else?", kicker: "Sessions", confirm: "Sign out other sessions",
     body: h("p", { class: "muted" }, "Other browsers must sign in again."),
@@ -47,21 +48,17 @@ export function sessionsPanel({ path, end, others = false, who = "" }) {
   async function load() {
     let items;
     try { items = await api(path); }
-    catch (err) { list.replaceChildren(empty("error", "Could not load sessions", err.message)); return; }
-    list.replaceChildren(items.length ? dataTable({ caption: "Sessions", rows: items, columns: [
-      { key: "device", label: "Device", value: s => h("div", { class: "stack" },
-        h("strong", null, s.device, s.current ? h("span", { class: "chip info you-chip" }, "This browser") : null),
-        h("small", null, s.ip || "Unknown address")) },
-      { key: "created", label: "Signed in", value: s => h("span", { title: when(s.createdAt) }, ago(s.createdAt)) },
-      { key: "active", label: "Last active", value: s => h("span", { title: when(s.lastActiveAt) }, ago(s.lastActiveAt)) },
-      { key: "ends", label: "Ends", value: s => h("span", { title: when(s.expiresAt) }, ago(s.expiresAt)) },
-      { key: "actions", label: h("span", { class: "sr-only" }, "Actions"), cls: "actions", value: s => s.current ? null
-        : btn("Sign out", () => modal({
-          title: `Sign out ${s.device}?`, kicker: "Sessions", confirm: "Sign out",
-          body: h("p", { class: "muted" }, `The browser at ${s.ip || "an unknown address"} must sign in again.`),
-          run: async () => { await api(end(s), { method: "DELETE" }); toast("Signed out.", "success"); await load(); },
-        }), "small ghost") },
-    ] }) : empty("clock", who ? `${who} isn’t signed in` : "No sessions", ""));
+    catch (err) { list.replaceChildren(emptyLine("error", "Could not load sessions", err.message)); return; }
+    // One row a browser: where it is, when it was busy, and a way to end it.
+    list.replaceWith(list = items.length ? rows(items.map(s => row(s.device,
+      s.current ? h("span", { class: "chip info" }, "This browser") : btn("Sign out", () => modal({
+        title: `Sign out ${s.device}?`, kicker: "Sessions", confirm: "Sign out",
+        body: h("p", { class: "muted" }, `The browser at ${s.ip || "an unknown address"} must sign in again.`),
+        run: async () => { await api(end(s), { method: "DELETE" }); toast("Signed out.", "success"); await load(); },
+      }), "small", { "aria-label": `Sign out ${s.device} at ${s.ip || "an unknown address"}` }),
+      { hint: h("span", null, s.ip || "Unknown address", " · Signed in ", h("span", { title: when(s.createdAt) }, ago(s.createdAt)),
+        " · Active ", h("span", { title: when(s.lastActiveAt) }, ago(s.lastActiveAt)), " · Ends ", h("span", { title: when(s.expiresAt) }, ago(s.expiresAt))) })))
+      : emptyLine("clock", who ? `${who} isn’t signed in` : "No sessions", ""));
   }
   load();
   el.reload = load;
@@ -71,6 +68,23 @@ export function sessionsPanel({ path, end, others = false, who = "" }) {
 // The shortest password the security settings allow, as the session said
 // last: a saved profile answers without it.
 let minLength = 10;
+
+function changeOwnPassword(sessions) {
+  const current = passwordField("Current password", { autocomplete: "current-password" });
+  const next = passwordField("New password", { hint: `At least ${minLength} characters.` });
+  const again = passwordField("Confirm new password");
+  modal({
+    title: "Change your password", kicker: "Account", confirm: "Change password",
+    body: [h("p", { class: "muted" }, "Other browsers are signed out."), current, next, again],
+    run: async () => {
+      if (next.input.value !== again.input.value) throw new Error("The new passwords don’t match.");
+      await api("account/password", { method: "POST", body: { current: current.input.value, password: next.input.value } });
+      sessions.reload();
+      toast("Password changed. Other sessions were signed out.", "success");
+    },
+  });
+  current.input.focus();
+}
 
 export function accountView({ onIdentity }) {
   const el = h("div", { class: "stack-gap" });
@@ -98,32 +112,27 @@ export function accountView({ onIdentity }) {
         }) : panel("Accounts", {}, h("p", { class: "muted" }, "Accounts already exist. Sign out and sign in with one."), h("a", { class: "btn", href: "#/settings/users" }, "Open Users")));
       return;
     }
-    const name = h("input", { type: "text", id: nextId("n"), value: me.name, autocomplete: "name", maxlength: "64" });
-    const current = passwordField("Current password", { autocomplete: "current-password" });
-    const next = passwordField("New password", { hint: `At least ${minLength} characters.` });
-    const again = passwordField("Confirm new password");
+    const name = h("input", { type: "text", value: me.name, autocomplete: "name", maxlength: "64" });
     const role = ROLES[me.role];
     const sessions = sessionsPanel({ path: "account/sessions", end: (s) => `account/sessions/${s.id}`, others: true });
+    const profile = h("form", { class: "settings-form", novalidate: true }, panel("Profile", {}, rows(
+      row("Display name", name, { hint: "Shown in the sidebar and the audit log." }),
+      row("Username", value(me.username)),
+      row("Role", value(role.label), { hint: [role.text, me.role !== "admin" && scoped(me.scope) ? ` Only databases ${scopeText(me.scope)}.` : "", " Only an admin can change it."].join(" ").replace(/\s+/g, " ").trim() }),
+    )));
+    saveBar(profile, {
+      reset: render,
+      save: async () => {
+        const id = await api("account", { method: "PATCH", body: { name: name.value } });
+        onIdentity(id);
+      },
+    });
     el.replaceChildren(
       h("div", { class: "page-head" }, h("div", { class: "row" }, avatar(me.name, "large"), h("div", null, h("h1", null, me.name), h("p", { class: "muted" }, `${me.username} · ${role.label}`)))),
-      h("div", { class: "tab-grid" },
-        formPanel("Profile", "Shown in the sidebar and events.", [h("div", { class: "field" }, h("label", { class: "field-label", for: name.id }, "Display name"), name)], "Save", async () => {
-          const id = await api("account", { method: "PATCH", body: { name: name.value } });
-          onIdentity(id);
-          return "Saved.";
-        }),
-        panel("Your access", {}, keyValues([["Username", me.username], ["Role", role.label]], "cols-2"), h("p", { class: "muted" }, role.text),
-          me.role !== "admin" && scoped(me.scope) ? h("p", { class: "note-line" }, icon("lock"), h("span", null, `Only databases ${scopeText(me.scope)}.`)) : null,
-          h("p", { class: "muted" }, "Only an admin can change it."))),
-      h("div", { class: "tab-grid" },
-        formPanel("Password", "Signs you out everywhere else.", [current, next, again], "Change password", async () => {
-          if (next.input.value !== again.input.value) throw new Error("The new passwords do not match.");
-          await api("account/password", { method: "POST", body: { current: current.input.value, password: next.input.value } });
-          [current, next, again].forEach(f => { f.input.value = ""; });
-          sessions.reload();
-          return "Password changed. Other sessions were signed out.";
-        }),
-        twoFactorPanel(me, { onIdentity })),
+      profile,
+      panel("Sign-in", {}, rows(
+        row("Password", btn([icon("key"), "Change password"], () => changeOwnPassword(sessions), "small"), { hint: "Changing it signs you out everywhere else." }),
+        twoFactorRow(me, { onIdentity }))),
       tokensPanel({ me, list: async () => (await api("account/tokens")).tokens }),
       sessions);
   }

@@ -1,8 +1,9 @@
 // Notifications: send problems to Slack, Discord, Telegram, a webhook or
 // email, like RDS event subscriptions. Admins only: channels hold secrets.
-import { h, icon, btn, api, toast, modal, panel, keyValues, dataTable, empty, alertBox, ago, when, menu, chip, nextId } from "./lib.mjs";
+import { h, icon, btn, api, toast, modal, panel, keyValues, dataTable, empty, emptyLine, alertBox, ago, when, menu, chip, nextId } from "./lib.mjs";
 import { can, sync } from "./store.mjs";
 import { field, choiceCards, select } from "./forms.mjs";
+import { row, rows, value } from "./settings-kit.mjs";
 
 const KINDS = [
   { value: "slack", title: "Slack", detail: "Incoming webhook" },
@@ -142,7 +143,7 @@ function lastMessage(ch) {
 export function notificationsView() {
   const body = h("div", { class: "stack-gap" }, panel("Notifications", {}, empty("bell", "Loading…", "")));
   const el = h("div", null,
-    h("div", { class: "page-head" }, h("div", null, h("h1", null, "Notifications"), h("p", { class: "muted" }, "Alerts when a database or backup needs attention."))),
+    h("div", { class: "page-head" }, h("div", null, h("h1", null, "Notifications"), h("p", { class: "muted" }, "Get told when a database or backup needs you."))),
     body);
   if (!can("admin")) {
     body.replaceChildren(panel("Notifications", {}, empty("key", "Admins set up notifications", "Ask an admin to send alerts to Slack, Telegram or email.")));
@@ -158,7 +159,7 @@ export function notificationsView() {
   function render(v) {
     const smtpReady = Boolean(v.smtp);
     const add = btn([icon("plus"), "Add channel"], () => editChannel(null, smtpReady, load), "primary small");
-    const channels = panel("Channels", { counter: v.channels.length || null, description: "Each channel receives the events you choose.", actions: [add] },
+    const channels = panel("Channels", { counter: v.channels.length || null, description: "Each one gets the events you choose.", actions: [add] },
       v.channels.length ? dataTable({ caption: "Notification channels", rows: v.channels, columns: [
         { key: "name", label: "Channel", value: c => h("div", { class: "stack" }, h("strong", null, c.name), h("small", null, kindTitle(c.kind))) },
         { key: "target", label: "Sends to", cls: "wrap", value: c => h("code", null, c.target) },
@@ -175,17 +176,19 @@ export function notificationsView() {
             { label: "Edit", icon: "edit", run: () => editChannel(c, smtpReady, load) },
             { label: "Delete", icon: "trash", danger: true, run: () => deleteChannel(c, load) },
           ], { cls: "small ghost icon-only", labelIcon: "more", chevron: false, ariaLabel: `More actions for ${c.name}` })) },
-      ] }) : empty("bell", "No channels yet", "Send alerts to Slack, Discord, Telegram, a webhook or email.", add));
+      ] }) : emptyLine("bell", "No channels yet", "Slack, Discord, Telegram, a webhook or email."));
     const s = v.smtp;
     const smtp = panel("Email server", {
-      description: "Needed for email channels.",
+      description: "For email channels.",
       actions: s ? [btn([icon("edit"), "Edit"], () => editSMTP(s, load), "small"), btn("Remove", () => removeSMTP(load), "small")] : [],
-    }, s ? keyValues([["Server", h("code", null, `${s.host}:${s.port}`)], ["Security", { starttls: "STARTTLS", tls: "TLS", none: "None" }[s.security]],
-      ["Sign-in", s.username || "None"], ["From", s.from]])
-      : empty("globe", "Not set up", "Use any SMTP server, such as Gmail, Amazon SES or your provider’s.", btn("Set up email server", () => editSMTP(null, load), "small")));
-    body.replaceChildren(
-      h("ul", { class: "how-it-works" }, CATEGORIES.map(c => h("li", null, h("span", { class: "how-icon" }, icon(c.symbol)), h("span", null, h("strong", null, c.title), h("span", { class: "muted" }, c.detail))))),
-      channels, smtp);
+    }, s ? rows(
+      row("Server", value(h("code", null, `${s.host}:${s.port}`))),
+      row("Security", value({ starttls: "STARTTLS", tls: "TLS", none: "None" }[s.security])),
+      row("Sign-in", value(s.username || "None")),
+      row("From", value(s.from)),
+    ) : rows(row("SMTP server", h("div", { class: "setting-group" }, h("span", { class: "status neutral" }, icon("stopped"), "Not set up"),
+      btn("Set up email server", () => editSMTP(null, load), "small")), { hint: "Any SMTP server, such as Gmail, Amazon SES or your provider’s." })));
+    body.replaceChildren(channels, smtp);
   }
 
   load();

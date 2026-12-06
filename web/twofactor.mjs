@@ -2,7 +2,8 @@
 // and ten recovery codes for a lost phone. The setup, the recovery codes
 // dialog and the account page's panel; the sign-in's second step is in
 // auth.mjs.
-import { h, s, icon, api, modal, panel, toast, alertBox, nextId, btn, when, plural, copyText, codeBlock, keyValues } from "./lib.mjs";
+import { h, s, icon, api, modal, toast, alertBox, nextId, btn, when, plural, copyText, codeBlock } from "./lib.mjs";
+import { row } from "./settings-kit.mjs";
 
 // The QR code an authenticator app scans: dark on white in either theme,
 // with the quiet zone scanners need around it.
@@ -99,53 +100,47 @@ export async function setUpTwoFactor(me, onDone) {
   steps.code.focus();
 }
 
-// The account page's panel: off with a way to set it up, or on with the
+// The account page's row: off with a way to set it up, or on with the
 // recovery codes left.
-export function twoFactorPanel(me, { onIdentity }) {
-  const body = h("div", { class: "tf-panel" }, h("p", { class: "muted" }, "Loading…"));
-  const el = panel("Two-factor sign-in", { description: "A code from your phone after the password." }, body);
-  const show = (...children) => body.replaceChildren(...children.filter(Boolean));
-  // A new identity redraws the whole account page, this panel included.
+export function twoFactorRow(me, { onIdentity }) {
+  const group = h("div", { class: "setting-group" }, h("span", { class: "muted" }, "Loading…"));
+  const el = row("Two-factor sign-in", group, { hint: "A code from your phone after the password." });
+  const hint = el.querySelector(".setting-hint");
+  // A new identity redraws the whole account page, this row included.
   const changed = (identity) => identity ? onIdentity(identity) : load();
   async function load() {
     let st;
     try { st = await api("account/two-factor"); }
-    catch (err) { body.replaceChildren(alertBox(err.message, "error")); return; }
+    catch (err) { group.replaceChildren(h("span", { class: "status critical" }, icon("error"), err.message)); return; }
     if (!st.enabled) {
-      show(
-        h("span", { class: "status neutral" }, icon("stopped"), "Off"),
-        h("p", { class: "muted" }, "With an authenticator app on your phone, a stolen password alone can’t open OpenRDS."),
-        st.required ? alertBox("Your administrator requires it.", "warn") : null,
-        h("div", { class: "row" }, btn([icon("shield"), "Set up"], () => setUpTwoFactor(me, changed), "primary")));
+      hint.replaceChildren(st.required ? h("strong", { class: "warn-text" }, "Your admin requires it. ") : "",
+        "A code from your phone after the password, so a stolen password alone can’t open OpenRDS.");
+      group.replaceChildren(h("span", { class: "status neutral" }, icon("stopped"), "Off"),
+        btn([icon("shield"), "Set up"], () => setUpTwoFactor(me, changed), "small primary"));
       return;
     }
     const left = st.recoveryCodes;
-    show(
-      keyValues([
-        ["Status", h("span", { class: "status good" }, icon("ok"), "On")],
-        ["Since", when(st.since)],
-        ["Recovery codes", `${left} of 10 left`],
-      ], "stacked"),
-      left <= 3 ? alertBox(left ? `Only ${plural(left, "recovery code")} left. Create new ones.` : "No recovery codes left. Create new ones.", "warn") : null,
-      h("div", { class: "row" },
-        btn([icon("refresh"), "New recovery codes"], () => modal({
-          title: "Create new recovery codes?", kicker: "Two-factor sign-in", confirm: "Create new codes",
-          body: h("p", { class: "muted" }, "Your current codes stop working, used or not."),
-          run: async () => {
-            const res = await api("account/two-factor/recovery-codes", { method: "POST" });
-            showRecoveryCodes(res.recoveryCodes, { username: me.username, done: load });
-          },
-        }), "small"),
-        st.required ? null : btn("Turn off", () => modal({
-          title: "Turn off two-factor sign-in?", kicker: "Account", confirm: "Turn off", tone: "danger",
-          body: h("p", { class: "muted" }, "You’ll sign in with your password alone, and your recovery codes stop working."),
-          run: async () => {
-            await api("account/two-factor", { method: "DELETE" });
-            toast("Two-factor sign-in is off.", "success");
-            changed({ ...me, twoFactor: false });
-          },
-        }), "small ghost")),
-      st.required ? h("p", { class: "hint" }, "Required for your role, so it stays on. Lost your phone and codes? Ask an admin to reset it.") : null);
+    hint.replaceChildren(`On since ${when(st.since)}. Recovery codes: ${left} of 10 left.`,
+      left <= 3 ? h("strong", { class: "warn-text" }, left ? " Create new ones soon." : " Create new ones.") : "",
+      st.required ? " Required for your role. Lost your phone and codes? Ask an admin to reset it." : "");
+    group.replaceChildren(...[h("span", { class: "status good" }, icon("ok"), "On"),
+      btn([icon("refresh"), "New recovery codes"], () => modal({
+        title: "Create new recovery codes?", kicker: "Two-factor sign-in", confirm: "Create new codes",
+        body: h("p", { class: "muted" }, "Your current codes stop working, used or not."),
+        run: async () => {
+          const res = await api("account/two-factor/recovery-codes", { method: "POST" });
+          showRecoveryCodes(res.recoveryCodes, { username: me.username, done: load });
+        },
+      }), "small"),
+      st.required ? null : btn("Turn off", () => modal({
+        title: "Turn off two-factor sign-in?", kicker: "Account", confirm: "Turn off", tone: "danger",
+        body: h("p", { class: "muted" }, "You’ll sign in with your password alone, and your recovery codes stop working."),
+        run: async () => {
+          await api("account/two-factor", { method: "DELETE" });
+          toast("Two-factor sign-in is off.", "success");
+          changed({ ...me, twoFactor: false });
+        },
+      }), "small ghost")].filter(Boolean)); // no Turn off where the role requires it
   }
   load();
   return el;

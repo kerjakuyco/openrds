@@ -114,7 +114,7 @@ function setupPanel() {
       await sync();
     } catch (err) { setAlert(note, err.message, "error"); b.disabled = false; }
   }, "primary");
-  return panel("Connect storage", { description: "Every backup is copied to your bucket. A new server can restore from it." },
+  return panel("Connect storage", { description: "Each backup is copied after it’s made, and removed when it expires. A new server can restore from the copies." },
     form.el, note, h("div", { class: "row" }, testButton(form, note), save));
 }
 
@@ -328,13 +328,8 @@ export function storageView() {
     lastSig = sig;
     if (!s) { body.replaceChildren(panel("Backup storage", {}, empty("cloud", "Loading…", ""))); return; }
     if (!s.enabled) {
-      body.replaceChildren(
-        h("ul", { class: "how-it-works storage-points" }, [
-          ["cloud", "A copy of every backup", "Copied automatically after each backup."],
-          ["history", "Same retention", "Copies are removed when backups expire."],
-          ["restore", "Restore anywhere", "A new server can import them."],
-        ].map(([symbol, title, text]) => h("li", null, h("span", { class: "how-icon" }, icon(symbol)), h("span", null, h("strong", null, title), h("span", { class: "muted" }, text))))),
-        can("admin") ? setupPanel() : panel("Backup storage", {}, empty("cloud", "Not connected", "Ask an admin to connect S3-compatible storage.")));
+      body.replaceChildren(can("admin") ? setupPanel()
+        : panel("Backup storage", {}, empty("cloud", "Not connected", "Ask an admin to connect S3-compatible storage.")));
       return;
     }
     const total = s.copied + s.pending + s.failed;

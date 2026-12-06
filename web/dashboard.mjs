@@ -99,7 +99,9 @@ function recommendations(dbs, now, host) {
     `#/databases/${older[0].name}/connectivity`, "Review");
   if (dbs.length && state.storage && !state.storage.enabled) add("info", "Backups are only on this server", "Copy them to S3-compatible storage.", "#/settings/backup-storage", "Set up");
   if (dbs.length && can("admin") && host && !host.notificationChannels) add("info", "No one gets alerts", "Send problems to Slack, Telegram or email.", "#/settings/notifications", "Set up");
-  if (can("admin") && host?.update?.behind && !host.update.running) add("info", "A new version of OpenRDS is out", `${plural(host.update.behind, "change")} since yours.`, "#/settings/updates", "Review");
+  if (can("admin") && host?.update?.behind && !host.update.running) {
+    add("info", host.update.version ? `OpenRDS ${host.update.version} is out` : "A new version of OpenRDS is out", `${plural(host.update.behind, "change")} since yours.`, "#/settings/updates", "Review");
+  }
   if (state.storage?.enabled && !state.storage.encryption && can("admin")) add("info", "Backup copies aren’t encrypted", "Anyone who can read the bucket can read them.", "#/settings/backup-storage", "Turn on");
   if (state.me && !state.me.token && !state.me.twoFactor) add("info", "Turn on two-factor sign-in", "So a stolen password alone can’t open OpenRDS.", "#/settings/account", "Set up");
   if (state.storage?.failed) add("warn", `${plural(state.storage.failed, "backup")} not copied to storage`, state.storage.lastError || "Copies failed.", "#/settings/backup-storage", "Review");

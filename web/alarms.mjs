@@ -179,7 +179,7 @@ export function alarmsView() {
   const body = h("div", { class: "stack-gap" }, panel("Alarms", {}, empty("bell", "Loading…", "")));
   const el = h("div", null,
     h("div", { class: "page-head" }, h("div", null, h("h1", null, "Alarms"),
-      h("p", { class: "muted" }, "Get told when a database runs hot or a disk fills up. An alarm fires when a metric’s average stays above its threshold, and resolves when it falls back."))),
+      h("p", { class: "muted" }, "Get told when a database runs hot or a disk fills up."))),
     body);
   let seq = 0, shown = "";
 
@@ -214,9 +214,9 @@ export function alarmsView() {
         { key: "since", label: "Since", value: f => h("span", { title: when(f.since) }, ago(f.since)) },
       ] })) : null;
     const notice = admin && !v.notified && v.rules.some(a => a.enabled)
-      ? alertBox("No notification channel receives alarms, so they show only here, on the dashboard and in Events. ", "info", h("a", { href: "#/settings/notifications" }, "Set up notifications"))
+      ? alertBox("Alarms show only in the console: no notification channel gets them. ", "info", h("a", { href: "#/settings/notifications" }, "Set up notifications"))
       : null;
-    const rules = panel("Alarms", { counter: v.rules.length || null, description: "They watch every database they apply to, new ones too.", actions: [restore, add].filter(Boolean) },
+    const rules = panel("Alarms", { counter: v.rules.length || null, description: "Each fires when a metric’s average stays above its threshold, and resolves by itself.", actions: [restore, add].filter(Boolean) },
       v.rules.length ? dataTable({ caption: "Alarms", rows: v.rules, columns: [
         { key: "title", label: "Alarm", cls: "wrap", value: a => h("div", { class: "stack" }, h("strong", null, a.title), h("small", null, `Averaged over ${spanLabel(a.minutes)}`)) },
         { key: "scope", label: "Watches", cls: "wrap", value: scopeCell },

@@ -503,16 +503,21 @@ async function run() {
     await channel.getByRole("button", { name: "Cancel" }).click();
     await page.getByText("No channels yet").waitFor();
 
-    // Security settings save each panel; the audit log records the change and checks out.
+    // Security settings save together from the bar a change brings up; the audit log records the change and checks out.
     await settingsMenu.getByRole("link", { name: "Security", exact: true }).click();
     await page.getByRole("heading", { name: "Security", level: 1 }).waitFor();
+    const saveBar = page.getByRole("region", { name: "Unsaved changes" });
+    assert.equal(await saveBar.isVisible(), false, "the save bar waits for a change");
     const sessionRules = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Sessions", exact: true }) });
-    const idle = sessionRules.getByLabel("Sign out when idle for", { exact: true });
+    const idle = sessionRules.getByLabel("Sign out when idle", { exact: true });
     await idle.selectOption("120");
-    await sessionRules.getByRole("button", { name: "Save" }).click();
-    await sessionRules.getByText("Saved.").waitFor();
+    await saveBar.getByRole("button", { name: "Discard" }).waitFor();
+    await saveBar.getByRole("button", { name: "Save changes" }).click();
+    await page.getByText("Saved.", { exact: true }).first().waitFor();
+    await saveBar.waitFor({ state: "hidden" });
     await idle.selectOption("0");
-    await sessionRules.getByRole("button", { name: "Save" }).click();
+    await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/security") && r.request().method() === "PUT" && r.ok()),
+      saveBar.getByRole("button", { name: "Save changes" }).click()]);
     await settingsMenu.getByRole("link", { name: "Audit log", exact: true }).click();
     await page.getByRole("heading", { name: "Audit log", level: 1 }).waitFor();
     await page.getByRole("cell", { name: /Change security settings/ }).first().waitFor();
@@ -523,7 +528,7 @@ async function run() {
     await settingsMenu.getByRole("link", { name: "Updates", exact: true }).click();
     await page.getByRole("heading", { name: "Updates", level: 1 }).waitFor();
     const thisVersion = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "This version" }) });
-    await thisVersion.getByText(/^[0-9a-f]{7}( · .+)?$/).waitFor();
+    await thisVersion.getByText(/^(v\d+\.\d+\.\d+( \+ \d+ · [0-9a-f]{7})?|[0-9a-f]{7})( · .+)?$/).waitFor(); // v0.2.0, v0.2.0 + 3 · 1a2b3c4, or 1a2b3c4
     await page.getByRole("button", { name: "Check now" }).click();
     await thisVersion.getByText(/just now|min ago/).waitFor({ timeout: 120000 });
     // Engine patches list the images databases run. No check here: it downloads them.
@@ -531,7 +536,17 @@ async function run() {
     await enginePatches.getByRole("button", { name: "Check for patches" }).waitFor();
     const image = enginePatches.getByRole("row").filter({ has: page.locator("code", { hasText: "postgres:18-alpine" }) });
     await image.getByRole("link", { name, exact: true }).waitFor();
-    await settingsMenu.getByRole("link", { name: "Account", exact: true }).click();
+    // Getting started ticks itself off: the database made above is done, and the page leads on or says all is set.
+    await page.goto(`${base}/#/getting-started`);
+    await page.getByRole("heading", { name: "Getting started", level: 1 }).waitFor();
+    const startSteps = page.getByRole("region", { name: "Your steps" });
+    await startSteps.locator("li.done").filter({ hasText: "Create a database" }).waitFor();
+    await startSteps.getByText("Next step", { exact: true }).or(startSteps.getByRole("heading", { name: "You’re all set" })).waitFor();
+    await page.getByRole("button", { name: "Hide from sidebar" }).click();
+    await page.locator("#nav-start").waitFor({ state: "hidden" }); // a hidden checklist leaves the sidebar
+    await page.getByRole("button", { name: "Show in sidebar" }).click();
+    await page.getByRole("button", { name: "Hide from sidebar" }).waitFor();
+    await page.goto(`${base}/#/settings/account`);
     await page.getByText("This browser", { exact: true }).waitFor();
 
     // Restore form is prefilled from the snapshot.
@@ -665,7 +680,7 @@ async function run() {
 
     // Two-factor sign-in: set up from the account page, then a code after the password.
     await settingsMenu.getByRole("link", { name: "Account", exact: true }).click();
-    const twoFactor = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Two-factor sign-in" }) });
+    const twoFactor = page.locator(".setting").filter({ has: page.getByText("Two-factor sign-in", { exact: true }) });
     await twoFactor.getByRole("button", { name: "Set up" }).click();
     const enroll = page.getByRole("dialog", { name: "Set up two-factor sign-in" });
     const secret = (await enroll.locator(".tf-setup pre").textContent()).trim();
@@ -689,10 +704,10 @@ async function run() {
     // Required for administrators: one without it sets it up before anything else.
     const invited = await api("users", "POST", { username: second.username, name: "CI Second Admin", role: "admin" });
     await page.goto(`${base}/#/settings/security`);
-    const requirement = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Two-factor sign-in" }) });
-    await requirement.getByLabel("Require it for", { exact: true }).selectOption("admins");
+    const requirement = page.getByLabel("Require two-factor sign-in", { exact: true });
+    await requirement.selectOption("admins");
     await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/security") && r.request().method() === "PUT" && r.ok()),
-      requirement.getByRole("button", { name: "Save" }).click()]);
+      page.getByRole("button", { name: "Save changes" }).click()]);
     const third = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const newcomer = await third.newPage();
     newcomer.on("pageerror", err => errors.push(`second admin: ${err.message}`));
@@ -706,9 +721,9 @@ async function run() {
     await newcomer.getByRole("button", { name: "Done" }).click();
     await newcomer.locator(".dash-hero h1").waitFor();
     await third.close();
-    await requirement.getByLabel("Require it for", { exact: true }).selectOption("off");
+    await requirement.selectOption("off");
     await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/security") && r.request().method() === "PUT" && r.ok()),
-      requirement.getByRole("button", { name: "Save" }).click()]);
+      page.getByRole("button", { name: "Save changes" }).click()]);
 
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
@@ -752,7 +767,7 @@ async function run() {
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await page.getByRole("heading", { name: "Open your workspace" }).waitFor();
     assert.deepEqual(errors, []);
-    console.log("Browser: first-run setup, the create wizard with parameters and tags, overview, maintenance window and engine patches, restore drill, backup encryption and its recovery key, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, settings menu, backups tabs, servers, notifications, security settings, audit log, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, bulk tags and snapshots, invite and viewer role, a person's page and scoped access, personal API tokens, two-factor sign-in and its requirement, phone cards with select mode, sticky tabs and the wizard's bottom bar, and sign out passed.");
+    console.log("Browser: first-run setup, the create wizard with parameters and tags, overview, maintenance window and engine patches, restore drill, backup encryption and its recovery key, connectivity guide, connection pooling, database users and passwords, network access, read replica and promotion, backup storage, jump to, settings menu, backups tabs, servers, notifications, security settings and their save bar, audit log, updates, getting started, sessions, monitoring, performance, logs, configuration, point-in-time recovery, snapshot, deferred modify and reboot, search and preview, restore form, engine upgrade, events, themes, bulk tags and snapshots, invite and viewer role, a person's page and scoped access, personal API tokens, two-factor sign-in and its requirement, phone cards with select mode, sticky tabs and the wizard's bottom bar, and sign out passed.");
   } finally {
     await browser.close();
     if ((await api("storage")).bucket === gateway.bucket) await api("storage", "DELETE");

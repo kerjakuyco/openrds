@@ -1,9 +1,10 @@
 // API access: personal tokens on the account page (and, for administrators,
 // on a person's page), and the shared API key on the Security page. Secrets
 // show once, in a dialog that stays until it's closed.
-import { h, icon, api, btn, modal, menu, panel, dataTable, empty, alertBox, keyValues, codeBlock, toast, nextId, when, ago, plural, ROLES } from "./lib.mjs";
+import { h, icon, api, btn, modal, menu, panel, dataTable, empty, emptyLine, alertBox, keyValues, codeBlock, toast, nextId, when, ago, plural, ROLES } from "./lib.mjs";
 import { sync } from "./store.mjs";
 import { field, select } from "./forms.mjs";
+import { row, rows, value } from "./settings-kit.mjs";
 
 const DAYS = [[7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "1 year"]];
 const LEVEL = { viewer: 1, operator: 2, admin: 3 };
@@ -121,8 +122,8 @@ export function tokensPanel({ me, list, remove, own = true, who = "" }) {
     el.querySelector(".panel-counter")?.remove();
     if (!tokens.length) {
       body.replaceChildren(own
-        ? empty("key", "No tokens yet", "Make one for each script, so each can be revoked alone.", btn([icon("plus"), "New token"], () => newToken(me, reload), "small"))
-        : empty("key", `${who} has no tokens`, ""));
+        ? emptyLine("key", "No tokens yet", "Make one for each script, so each can be revoked alone.")
+        : emptyLine("key", `${who} has no tokens`, ""));
       return;
     }
     body.replaceChildren(dataTable({ caption: "API tokens", rows: tokens, columns: [
@@ -163,7 +164,7 @@ function keyDialog(key) {
 }
 
 export function apiKeyPanel() {
-  const body = h("div", null, h("p", { class: "muted" }, "Loading…"));
+  let body = rows(h("div", { class: "setting" }, h("p", { class: "muted" }, "Loading…")));
   const rotate = btn([icon("refresh"), "Rotate key"], () => modal({
     title: "Rotate the API key?", kicker: "Security", confirm: "Rotate key", tone: "danger",
     body: [
@@ -176,23 +177,21 @@ export function apiKeyPanel() {
       keyDialog(res.key);
     },
   }), "small");
-  const el = panel("API key", { description: "Shared by scripts and the command line, with the Admin role.", actions: [rotate] }, body);
+  const el = panel("API key", { description: "For scripts and the command line. It acts as an admin.", actions: [rotate] }, body);
   async function load() {
     let k;
     try { k = await api("api-key"); }
-    catch (err) { body.replaceChildren(alertBox(err.message, "error")); return; }
+    catch (err) { body.replaceChildren(h("div", { class: "setting wide" }, alertBox(err.message, "error"))); return; }
     const u = k.usage || {}, t = k.tokens || {};
-    body.replaceChildren(h("div", { class: "stack-gap" },
-      keyValues([
-        ["Key", h("code", null, `…${k.ending}`)],
-        ["Last used", u.lastUsedAt ? h("div", { class: "stack" }, h("span", { title: when(u.lastUsedAt) }, ago(u.lastUsedAt)),
-          h("small", null, [FROM[u.lastFrom], u.lastIp].filter(Boolean).join(" · "))) : "Not recently"],
-        ["Rotated", u.rotatedAt ? h("span", { title: when(u.rotatedAt) }, ago(u.rotatedAt)) : "Never"],
-        ["Personal tokens", t.active ? h("div", { class: "stack" }, h("span", null, `${t.active} active · ${plural(t.owners, "person", "people")}`),
-          t.admin ? h("small", null, `${t.admin} with the Admin role`) : null) : "None"],
-      ], "cols-4"),
-      h("p", { class: "muted note-line" }, icon("key"), h("span", null, "Better for scripts: personal tokens. Each person makes their own under ",
-        h("a", { href: "#/settings/account" }, "Account"), ", and each one can be revoked alone."))));
+    body.replaceWith(body = rows(
+      row("Key", value(h("code", null, `…${k.ending}`))),
+      row("Last used", value(u.lastUsedAt ? h("span", { title: when(u.lastUsedAt) }, ago(u.lastUsedAt)) : "Not recently"),
+        { hint: u.lastUsedAt ? [FROM[u.lastFrom], u.lastIp].filter(Boolean).join(" · ") : "" }),
+      row("Rotated", value(u.rotatedAt ? h("span", { title: when(u.rotatedAt) }, ago(u.rotatedAt)) : "Never")),
+      row("Personal tokens", value(t.active ? `${t.active} active` : "None"), {
+        hint: h("span", null, t.active ? `${plural(t.owners, "person", "people")}${t.admin ? `, ${t.admin} with the Admin role` : ""}. ` : "",
+          "Better for scripts: each person makes their own under ", h("a", { href: "#/settings/account" }, "Account"), ", and each can be revoked alone.") }),
+    ));
   }
   load();
   return el;

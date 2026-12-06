@@ -73,7 +73,10 @@ const LEGACY = { overview: "/", databases: "/databases", backups: "/backups", ac
   "/backup-storage": "/settings/backup-storage", "/notifications": "/settings/notifications", "/users": "/settings/users",
   "/security": "/settings/security", "/audit": "/settings/audit", "/updates": "/settings/updates", "/account": "/settings/account" };
 
-let view = null, routeID = 0;
+// booting: signed in, with the first sync still on its way. A link followed
+// then waits for it, so the page isn't drawn twice and a change typed in the
+// first is kept.
+let view = null, routeID = 0, booting = false;
 
 function crumbs(list = []) {
   $("crumbs").replaceChildren(h("ol", null, h("li", null, h("a", { href: "#/" }, "OpenRDS")),
@@ -83,7 +86,7 @@ function crumbs(list = []) {
 async function route() {
   const path = location.hash.replace(/^#/, "");
   if (path.startsWith("/invite/")) { showAuth("invite", { secret: path.slice(8) }); return; }
-  if (!state.signedIn) return;
+  if (!state.signedIn || booting) return;
   if (Object.hasOwn(LEGACY, path)) { location.replace(`#${LEGACY[path]}`); return; }
   if (path === "/settings") { location.replace(`#/settings/${settingsSections()[0].path}`); return; }
   const id = ++routeID;
@@ -217,7 +220,9 @@ async function showWorkspace(id) {
   $("auth-panel").replaceChildren(); // drop the sign-in forms, including any typed token
   $("app").hidden = false;
   $("boot").hidden = $("login").hidden = true;
-  await Promise.allSettled([sync(), loadEngines()]);
+  booting = true;
+  try { await Promise.allSettled([sync(), loadEngines()]); }
+  finally { booting = false; }
   nav.render();
   startPolling();
   if (location.hash.startsWith("#/invite/")) location.hash = "#/";
