@@ -18,6 +18,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          # Every commit and release tag, as an install has them: the build
+          # takes its version's name from them, and the console fetches them
+          # while the checks run, so a shallow copy would change under them.
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"

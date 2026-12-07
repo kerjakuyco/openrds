@@ -1234,7 +1234,7 @@ def exercise_updates():
     # The console knows the commit it was built from, and its version's name,
     # and looks for newer ones; a smoke test never starts an update.
     expected = cli("git", "rev-parse", "HEAD")
-    try:  # a checkout without release tags, such as CI's, has no name
+    try:  # a checkout without release tags has no name
         name = subprocess.check_output(["git", "describe", "--tags", "--match", "v[0-9]*", "--exclude", "v*-*", "HEAD"],
                                        text=True, stderr=subprocess.DEVNULL).strip()
     except subprocess.CalledProcessError:
