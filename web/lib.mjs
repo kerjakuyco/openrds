@@ -242,13 +242,21 @@ export function menu(label, items, { cls = "", align = "end", labelIcon = null, 
   const wrap = h("div", { class: "menu-wrap" }, trigger, list);
   const entries = () => [...list.querySelectorAll("[role^=menuitem]:not([aria-disabled=true])")];
   const outside = (e) => { if (!wrap.contains(e.target)) close(false); };
-  const away = () => close(false);
+  // A floating menu closes once its button moves away. Not on every scroll
+  // event: one can arrive just after opening, from a scroll that ended
+  // before the click, or from scrolling elsewhere that leaves the button put.
+  let at = null;
+  const away = () => {
+    const r = trigger.getBoundingClientRect();
+    if (at && Math.abs(r.left - at.left) < 1 && Math.abs(r.top - at.top) < 1) return;
+    close(false);
+  };
   // Inside a scrolling table or the sidebar the menu would be clipped, so it
   // floats over the page next to its button, above it when there is no room below.
   function place() {
     if (!wrap.closest(".table-wrap, .sidebar")) return false;
     list.classList.add("floating");
-    const r = trigger.getBoundingClientRect(), w = list.offsetWidth, ht = list.offsetHeight;
+    const r = at = trigger.getBoundingClientRect(), w = list.offsetWidth, ht = list.offsetHeight;
     const left = align === "end" ? r.right - w : r.left;
     list.style.left = `${Math.max(8, Math.min(left, innerWidth - w - 8))}px`;
     list.style.top = `${r.bottom + 6 + ht <= innerHeight ? r.bottom + 6 : Math.max(8, r.top - 6 - ht)}px`;
