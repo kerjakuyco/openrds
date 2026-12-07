@@ -229,7 +229,15 @@ func (m *manager) drill(ctx context.Context, name, backupID string, auto bool) (
 	}()
 	defer m.dropDrill(context.WithoutCancel(ctx), d)
 
-	if err = m.prepareData(ctx, d); err != nil {
+	err = m.prepareData(ctx, d)
+	if err == nil && d.Disk != "" {
+		// Start empty: a console that stopped mid-drill leaves the drill's
+		// folder on an attached disk, and the next drill reuses its name.
+		if err = m.purgeData(ctx, d); err == nil {
+			err = m.prepareData(ctx, d)
+		}
+	}
+	if err != nil {
 		return res, fmt.Errorf("the disk for the drill is not ready: %w", err)
 	}
 	if b.Format == "physical" {

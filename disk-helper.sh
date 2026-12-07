@@ -47,8 +47,9 @@ uuid_ok() {
   printf '%s' "${OPENRDS_UUID:-}" | grep -Eq '^[0-9A-Fa-f-]{8,36}$'
 }
 
+# A database's data volume on an attached disk, or its restore drill's.
 volume_ok() {
-  printf '%s' "${OPENRDS_VOLUME:-}" | grep -Eq '^openrds-db-[a-f0-9]{32}_data([1-9][0-9]{0,8})?_d[0-9a-f]{8}$'
+  printf '%s' "${OPENRDS_VOLUME:-}" | grep -Eq '^openrds-db-[a-f0-9]{32}(-drill)?_data([1-9][0-9]{0,8})?_d[0-9a-f]{8}$'
 }
 
 host() {

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -326,6 +328,41 @@ func TestDataVolumesOnDisks(t *testing.T) {
 	r.Disk, r.DataGeneration = "d00000001", 2
 	if r.dataVolume() != "openrds-db-1_data2_d00000001" || r.imageKey() != "openrds-db-1-2-d00000001" || r.diskKey() != "openrds-db-1-2" {
 		t.Fatalf("attached disk names: %s %s %s", r.dataVolume(), r.imageKey(), r.diskKey())
+	}
+}
+
+// The names OpenRDS gives the disk helper pass the helper's own checks: a
+// database's data volume and image link on an attached disk, and the volume
+// of its restore drill there.
+func TestDiskHelperAcceptsOurNames(t *testing.T) {
+	script, err := os.ReadFile("disk-helper.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(fn string) *regexp.Regexp {
+		m := regexp.MustCompile(fn + `\(\) \{\n(?:\s*#[^\n]*\n)*[^\n]*grep -Eq '([^']+)'`).FindSubmatch(script)
+		if m == nil {
+			t.Fatalf("no %s in disk-helper.sh", fn)
+		}
+		return regexp.MustCompile(string(m[1]))
+	}
+	volume, link := check("volume_ok"), check("link_ok")
+	src := record{instanceSpec: instanceSpec{Name: "orders", Engine: "postgres", Version: "18", Disk: "d0a1b2c3d"}, Project: "openrds-db-" + strings.Repeat("ab", 16)}
+	later := src
+	later.DataGeneration = 12
+	drill := drillRecord(&src, backup{ID: randomHex(16), Name: "orders", Engine: "postgres", Version: "18", Format: "logical"})
+	for _, r := range []record{src, later, drill} {
+		if !volume.MatchString(r.dataVolume()) {
+			t.Errorf("the helper refuses the volume %s", r.dataVolume())
+		}
+		if !r.drill && !link.MatchString(r.imageKey()) {
+			t.Errorf("the helper refuses the image link %s", r.imageKey())
+		}
+	}
+	for _, bad := range []string{src.Project + "_data", src.Project + "-x_data_d0a1b2c3d", "../" + src.Project + "_data_d0a1b2c3d", src.Project + "-drill_data_d0a1b2c3d/x"} {
+		if volume.MatchString(bad) {
+			t.Errorf("the helper accepts the volume %s", bad)
+		}
 	}
 }
 

@@ -575,6 +575,7 @@ async function run() {
 
     await page.locator('nav#nav [data-nav="events"]').click();
     await page.locator("#result-filter").selectOption("completed");
+    await page.locator("#search").fill("Create snapshot"); // on the first page, however much happened since
     await page.locator("#activity-list tr").filter({ hasText: name }).filter({ hasText: "Create snapshot" }).first().waitFor();
 
     const account = page.locator("#account button").first();
